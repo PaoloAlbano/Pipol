@@ -148,9 +148,16 @@ test('answers CORS preflight on /ice', async () => {
   assert.equal(res.headers.get('access-control-allow-origin'), '*')
 })
 
-test('accepts WebSocket upgrades on the DHT relay path', async () => {
-  const client = await connect('/')
-  assert.equal(client.ws.readyState, WebSocket.OPEN)
+test('refuses WebSocket upgrades other than /signal: the DHT relay is off unless DHT_RELAY_ENABLED is set', async () => {
+  for (const path of ['/', '/anything']) {
+    const ws = new WebSocket(`ws://127.0.0.1:${port}${path}`)
+    const status = await new Promise((resolve) => {
+      ws.once('unexpected-response', (_req, res) => resolve(res.statusCode))
+      ws.once('open', () => resolve('open'))
+      ws.once('error', () => resolve('error'))
+    })
+    assert.equal(status, 404, path)
+  }
 })
 
 test('confirms a join and announces peers to each other', async () => {

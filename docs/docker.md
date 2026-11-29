@@ -74,7 +74,7 @@ Every setting is an `-e NAME=value` (or `--env-file`) on the container it belong
 Without any provider the app still works with guest and passphrase identities. To add Google or GitHub:
 
 1. Generate the server secret: `make auth-gen-key` prints a line like `PIPOL_MASTER_KEY_V1=…`. Pass it to the container and **keep it**: it is the root of the derived identities, and losing it changes them.
-2. Register the app with the provider and set its client id and secret (`GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, …). The redirect URI is your app's address.
+2. Register the app with the provider and set its client id and secret (`GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, …). The redirect URI is your app's address. A provider without its client id is not offered: the client id is what ties a sign-in to Pipol, so that a token issued to another app is refused.
 3. Run the auth container again with those `-e` options.
 
 ### On a server

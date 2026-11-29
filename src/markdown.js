@@ -27,11 +27,23 @@ marked.use({
   },
 })
 
-// Open every link in a new tab without leaking the opener or referrer
+// Classes a message may carry: the ones this file adds, and the language of a code block. Any other class of the app
+// (an overlay, a button…) would let a peer dress their message up as part of the interface.
+const ALLOWED_CLASS = /^(mention|link-host|language-[\w-]+)$/
+
 DOMPurify.addHook('afterSanitizeAttributes', (node) => {
+  // Open every link in a new tab without leaking the opener or referrer
   if (node.tagName === 'A') {
     node.setAttribute('target', '_blank')
     node.setAttribute('rel', 'noopener noreferrer nofollow')
+  }
+  if (node.hasAttribute('class')) {
+    const kept = node
+      .getAttribute('class')
+      .split(/\s+/)
+      .filter((c) => ALLOWED_CLASS.test(c))
+    if (kept.length > 0) node.setAttribute('class', kept.join(' '))
+    else node.removeAttribute('class')
   }
 })
 
@@ -60,13 +72,39 @@ const PURIFY_CONFIG = {
   ALLOWED_URI_REGEXP: /^https?:/i,
 }
 
+const MENTION = /\B@[\w-]+/g
+
+/** Wraps every @mention of the text nodes under `root` in <mark class="mention">, without touching any markup. */
+function highlightMentions(root) {
+  const doc = root.ownerDocument
+  const walker = doc.createTreeWalker(root, NodeFilter.SHOW_TEXT)
+  const texts = []
+  while (walker.nextNode()) texts.push(walker.currentNode)
+  for (const node of texts) {
+    const text = node.nodeValue
+    const matches = [...text.matchAll(MENTION)]
+    if (matches.length === 0) continue
+    const parts = doc.createDocumentFragment()
+    let last = 0
+    for (const { 0: mention, index } of matches) {
+      parts.append(text.slice(last, index))
+      const mark = doc.createElement('mark')
+      mark.className = 'mention'
+      mark.textContent = mention
+      parts.append(mark)
+      last = index + mention.length
+    }
+    parts.append(text.slice(last))
+    node.replaceWith(parts)
+  }
+}
+
 /** Markdown → sanitized HTML for chat messages (safe for dangerouslySetInnerHTML). */
 export function renderMarkdown(content) {
   const raw = marked.parse(content)
-  const sanitized = DOMPurify.sanitize(raw, PURIFY_CONFIG)
-  // Highlight @mentions — safe to do after DOMPurify since < in text is already &lt;
-  return sanitized.replace(/>([^<]+)</g, (match, text) => {
-    const highlighted = text.replace(/\B@([\w-]+)/g, '<mark class="mention">@$1</mark>')
-    return `>${highlighted}<`
-  })
+  // Mentions are added as elements on the sanitized tree: editing the sanitized HTML as a string would also change
+  // attribute values, and could turn them back into markup
+  const body = DOMPurify.sanitize(raw, { ...PURIFY_CONFIG, RETURN_DOM: true })
+  highlightMentions(body)
+  return body.innerHTML
 }

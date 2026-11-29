@@ -152,7 +152,7 @@ Everyone can choose their own TURN (user setting, then the workspace, then the a
 
 ## Running in a closed network
 
-The goal is to run everything on a private network with no calls to third parties. It is not fully supported yet: a few outgoing requests are still built in (public STUN, emoji images, the relay's DHT node). See [Closed networks](docs/closed-network.md) for what to set and what is still pending.
+The goal is to run everything on a private network with no calls to third parties. It is not fully supported yet: a few outgoing requests are still built in (public STUN, emoji images). See [Closed networks](docs/closed-network.md) for what to set and what is still pending.
 
 ## Development
 
