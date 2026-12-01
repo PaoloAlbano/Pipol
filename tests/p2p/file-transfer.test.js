@@ -259,3 +259,66 @@ describe('FileReceiver — evict', () => {
     expect(msg).not.toBeNull()
   })
 })
+
+describe('FileReceiver — limits on what a peer can make us hold', () => {
+  const meta = (overrides = {}) => ({
+    fileId: `f-${Math.random()}`,
+    name: 'a.jpg',
+    mimeType: 'image/jpeg',
+    size: 4,
+    totalChunks: 1,
+    channelName: null,
+    peerId: 'p',
+    identity: makeIdentity(),
+    ...overrides,
+  })
+  const held = (rx) => rx._transfers.size
+
+  it('refuses a transfer with more chunks than a 5 MB image can have, or a bad count', () => {
+    const rx = new FileReceiver()
+    for (const totalChunks of [2e8, 0, -1, 1.5, '3']) rx.onMeta(meta({ totalChunks }))
+    expect(held(rx)).toBe(0)
+  })
+
+  it('refuses a transfer of a type the app does not send, or bigger than 5 MB', () => {
+    const rx = new FileReceiver()
+    rx.onMeta(meta({ mimeType: 'image/svg+xml' }))
+    rx.onMeta(meta({ size: 6 * 1024 * 1024 }))
+    rx.onMeta(meta({ size: undefined }))
+    expect(held(rx)).toBe(0)
+  })
+
+  it('holds a few transfers per peer at most', () => {
+    const rx = new FileReceiver()
+    for (let i = 0; i < 10; i++) rx.onMeta(meta({ totalChunks: 2 }))
+    rx.onMeta(meta({ totalChunks: 2, peerId: 'other' }))
+    expect(held(rx)).toBe(4)
+  })
+
+  it('forgets a transfer that does not finish in time', () => {
+    let now = 0
+    const rx = new FileReceiver({ now: () => now })
+    for (let i = 0; i < 3; i++) rx.onMeta(meta({ totalChunks: 2 }))
+    now = 3 * 60 * 1000
+    rx.onMeta(meta({ totalChunks: 2 }))
+    expect(held(rx)).toBe(1)
+  })
+
+  it('takes chunks only from the sender, at a valid index and of a valid size', () => {
+    const rx = new FileReceiver()
+    const m = meta({ fileId: 'fx', totalChunks: 2 })
+    rx.onMeta(m)
+    rx.onChunk({ fileId: 'fx', index: 0, data: 'A', peerId: 'intruder' })
+    rx.onChunk({ fileId: 'fx', index: 5, data: 'A', peerId: 'p' })
+    rx.onChunk({ fileId: 'fx', index: 0, data: 'A'.repeat(60 * 1024), peerId: 'p' })
+    expect(rx._transfers.get('fx').received).toBe(0)
+  })
+
+  it('does not let a second FILE_META replace a transfer in progress', () => {
+    const rx = new FileReceiver()
+    rx.onMeta(meta({ fileId: 'fy', totalChunks: 2 }))
+    rx.onChunk({ fileId: 'fy', index: 0, data: 'A', peerId: 'p' })
+    rx.onMeta(meta({ fileId: 'fy', totalChunks: 2, peerId: 'other' }))
+    expect(rx._transfers.get('fy').received).toBe(1)
+  })
+})

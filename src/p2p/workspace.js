@@ -39,6 +39,12 @@ import { validateWorkspaceIce } from '../webrtc/ice.js'
 const STORAGE_KEY = 'p2p-chat:workspaces'
 const ACTIVE_KEY = 'p2p-chat:active-workspace'
 const INVITE_PARAM = 'invite'
+// Channels received from peers: names as the app makes them (see CreateChannelModal), topics as long as it lets you
+// write them, and a cap on how many
+const CHANNEL_NAME = /^[a-z0-9_-]{1,80}$/
+const MAX_TOPIC_LENGTH = 120
+const MAX_CHANNELS = 200
+const HEX_KEY = /^[0-9a-f]{64}$/
 const SCHEMA_VERSION = 1
 
 // ─── Derivation ──────────────────────────────────────────────────────────────
@@ -241,14 +247,24 @@ export function mergeChannelList(local, received) {
   const localMap = new Map(local.map((c) => [c.name.toLowerCase(), { ...c }]))
   let changed = false
 
+  // The list comes from any member, is saved and is passed on to everyone who joins, and a channel cannot be removed:
+  // only channels the app itself could have made are taken, and only the fields it uses
   for (const ch of received) {
-    if (!ch?.name) continue
+    if (typeof ch?.name !== 'string') continue
     const key = ch.name.toLowerCase()
+    if (!CHANNEL_NAME.test(key)) continue
+    const topic = typeof ch.topic === 'string' ? ch.topic.slice(0, MAX_TOPIC_LENGTH) : ''
     if (!localMap.has(key)) {
-      localMap.set(key, ch)
+      if (localMap.size >= MAX_CHANNELS) continue
+      localMap.set(key, {
+        name: key,
+        topic,
+        createdAt: Number.isFinite(ch.createdAt) ? ch.createdAt : Date.now(),
+        createdBy: typeof ch.createdBy === 'string' && HEX_KEY.test(ch.createdBy) ? ch.createdBy : null,
+      })
       changed = true
-    } else if (ch.topic != null && ch.topic !== '' && ch.topic !== localMap.get(key).topic) {
-      localMap.set(key, { ...localMap.get(key), topic: ch.topic })
+    } else if (topic !== '' && topic !== localMap.get(key).topic) {
+      localMap.set(key, { ...localMap.get(key), topic })
       changed = true
     }
   }

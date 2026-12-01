@@ -27,6 +27,7 @@ vi.mock('../../src/p2p/swarm.js', () => ({
 }))
 
 vi.mock('../../src/p2p/autobase.js', () => ({
+  historyPages: (messages) => (messages.length > 0 ? [messages] : []),
   MessageStore: vi.fn().mockImplementation(function () {
     return {
       init: vi.fn().mockResolvedValue(undefined),

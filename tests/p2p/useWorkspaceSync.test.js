@@ -50,6 +50,7 @@ vi.mock('../../src/p2p/dm-crypto.js', () => ({
 }))
 
 import { useWorkspaceSync } from '../../src/p2p/useWorkspaceSync.js'
+import { getWorkspaces, saveWorkspace } from '../../src/p2p/workspace.js'
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -306,5 +307,29 @@ describe('useWorkspaceSync — TURN configuration', () => {
 
     expect(lastSwarm.opts.ice).toBeNull()
     unmount()
+  })
+})
+
+describe('useWorkspaceSync — channel list from a peer', () => {
+  it('keeps working when the merged list cannot be saved (storage full)', async () => {
+    getWorkspaces.mockReturnValue([WORKSPACE])
+    saveWorkspace.mockImplementationOnce(() => {
+      throw new DOMException('quota', 'QuotaExceededError')
+    })
+    const onChannelsUpdated = vi.fn()
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const { unmount } = renderHook(() => useWorkspaceSync(WORKSPACE, IDENTITY, onChannelsUpdated))
+    await act(async () => {})
+
+    act(() => {
+      lastSwarm.dispatchEvent(
+        new CustomEvent('workspace-meta', { detail: { peerId: 'p', channels: [{ name: 'design', topic: '' }] } })
+      )
+    })
+
+    expect(onChannelsUpdated).not.toHaveBeenCalled()
+    expect(warn).toHaveBeenCalledWith('[workspace] could not save the channel list', expect.anything())
+    unmount()
+    getWorkspaces.mockReturnValue([])
   })
 })

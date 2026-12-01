@@ -29,6 +29,7 @@ let rtcPeers = []
 vi.mock('../../src/p2p/swarm.js', () => ({ createRoomSwarm: vi.fn() }))
 
 vi.mock('../../src/p2p/autobase.js', () => ({
+  historyPages: (messages) => (messages.length > 0 ? [messages] : []),
   MessageStore: vi.fn().mockImplementation(function () {
     const listeners = {}
     const store = {

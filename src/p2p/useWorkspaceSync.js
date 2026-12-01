@@ -142,7 +142,12 @@ export function useWorkspaceSync(workspace, identity, onChannelsUpdated, onChann
       const merged = mergeChannelList(current.channels, received)
       if (merged === current.channels) return
 
-      saveWorkspace({ ...current, channels: merged })
+      try {
+        saveWorkspace({ ...current, channels: merged })
+      } catch (err) {
+        console.warn('[workspace] could not save the channel list', err)
+        return
+      }
       onChannelsUpdated?.()
     }
 

@@ -18,8 +18,54 @@ import b4a from 'b4a'
 import { getStore, getIdentity } from './storage.js'
 import { persistMessage, loadMessages } from './db.js'
 import { signMessage, verifyMessage, cleanMessage, sameMessage, signOp, verifyOp, toHex } from './signing.js'
+import { ALLOWED_MIME_TYPES, MAX_IMAGE_DATA_LENGTH } from './file-transfer.js'
 
 const MAX_MESSAGE_LENGTH = 10000
+const MAX_FILE_NAME_LENGTH = 255
+const IMAGE_DATA_PREFIXES = ALLOWED_MIME_TYPES.map((type) => `data:${type};base64,`)
+
+/**
+ * Whether a message is of a size and shape the app itself produces. Checked on everything that comes from a peer and
+ * on what is loaded back, since a message is stored and given to every newcomer: a signed 100 MB "image" would fill
+ * everybody's storage and could not be removed.
+ */
+export function withinLimits(msg) {
+  if (typeof msg.content !== 'string' || msg.content.length > MAX_MESSAGE_LENGTH) return false
+  if (msg.type !== 'image') return true
+  return (
+    typeof msg.imageData === 'string' &&
+    msg.imageData.length <= MAX_IMAGE_DATA_LENGTH &&
+    IMAGE_DATA_PREFIXES.some((prefix) => msg.imageData.startsWith(prefix)) &&
+    (msg.fileName == null || msg.fileName.length <= MAX_FILE_NAME_LENGTH)
+  )
+}
+
+const HISTORY_PAGE_CHARS = 512 * 1024
+
+/**
+ * Splits the history given to a peer into pages of about `budget` characters of JSON, in order. A message bigger than
+ * that (an image) is a page of its own. Sent in one piece, a long history with images would be bigger than what the
+ * relay accepts in a message (MAX_MESSAGE_MB).
+ * @param {object[]} messages
+ * @returns {object[][]}
+ */
+export function historyPages(messages, budget = HISTORY_PAGE_CHARS) {
+  const pages = []
+  let page = []
+  let size = 0
+  for (const message of messages) {
+    const length = JSON.stringify(message).length
+    if (page.length > 0 && size + length > budget) {
+      pages.push(page)
+      page = []
+      size = 0
+    }
+    page.push(message)
+    size += length
+  }
+  if (page.length > 0) pages.push(page)
+  return pages
+}
 
 export class MessageStore {
   /**
@@ -59,7 +105,7 @@ export class MessageStore {
     for (const stored of persisted) {
       const { edit, del, ...msg } = stored
       if (this._has(msg.id, msg.publicKey)) continue
-      if (msg.type !== 'image' && msg.content?.length > MAX_MESSAGE_LENGTH) continue
+      if (!msg.deleted && !withinLimits(msg)) continue
       this._signOwnLegacyMessage(msg)
       this._channelMessages.push(msg)
       if (edit) this._acceptOp('edit', { ...edit, originalId: msg.id })
@@ -98,9 +144,8 @@ export class MessageStore {
       return
     }
     const msg = cleanMessage(raw)
-    // Image messages carry a data URL in imageData and have empty content — skip the limit.
-    if (msg.type !== 'image' && msg.content.length > MAX_MESSAGE_LENGTH) {
-      console.warn('[autobase] dropped a message that is too long:', msg.content.length)
+    if (!withinLimits(msg)) {
+      console.warn('[autobase] dropped a message that is too big or malformed')
       return
     }
     this._channelMessages.push(msg)
@@ -296,8 +341,7 @@ export class MessageStore {
     const key = `${block.id}:${block.sig}`
     const cached = this._verifiedBlocks.get(key)
     if (cached && sameMessage(cached.block, block)) return cached.msg
-    const ok =
-      verifyMessage(this.roomCode, block) && (block.type === 'image' || block.content.length <= MAX_MESSAGE_LENGTH)
+    const ok = verifyMessage(this.roomCode, block) && withinLimits(block)
     const msg = ok ? cleanMessage(block) : null
     this._verifiedBlocks.set(key, { block: cleanMessage(block), msg })
     return msg

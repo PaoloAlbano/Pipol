@@ -31,6 +31,7 @@ vi.mock('../../src/p2p/swarm.js', () => ({
 // MessageStore is instantiated with `new`, so the mock implementation must be
 // a regular function (arrow functions cannot be used as constructors).
 vi.mock('../../src/p2p/autobase.js', () => ({
+  historyPages: (messages) => (messages.length > 0 ? [messages] : []),
   MessageStore: vi.fn().mockImplementation(function () {
     return {
       init: vi.fn().mockResolvedValue(undefined),

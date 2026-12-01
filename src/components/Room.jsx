@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState, useCallback, useMemo } from 'react'
 import { createPortal } from 'react-dom'
 import { createRoomSwarm } from '../p2p/swarm.js'
-import { MessageStore } from '../p2p/autobase.js'
+import { MessageStore, historyPages } from '../p2p/autobase.js'
 import { decryptDM, encryptDM } from '../p2p/dm-crypto.js'
 import { sendImageFile, FileReceiver } from '../p2p/file-transfer.js'
 import { signOp, verifyOp } from '../p2p/signing.js'
@@ -405,8 +405,8 @@ export default function Room({
       if (reqChannel && reqChannel !== myKey) return
       const history = await msgStore.getSignedHistory()
       const newer = history.filter((m) => m.timestamp > since)
-      if (newer.length > 0) {
-        swarmRef.current.sendToPeer(peerId, { type: 'HISTORY_RES', channelName: myKey, messages: newer })
+      for (const messages of historyPages(newer)) {
+        swarmRef.current.sendToPeer(peerId, { type: 'HISTORY_RES', channelName: myKey, messages })
       }
     }
 
