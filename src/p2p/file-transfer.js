@@ -17,9 +17,11 @@
 
 import { signMessage, toHex } from './signing.js'
 
-const MAX_FILE_SIZE = 5 * 1024 * 1024 // 5 MB
+export const MAX_FILE_SIZE = 5 * 1024 * 1024 // 5 MB
 const CHUNK_SIZE = 48 * 1024 // 48 KB of base64 per message
-const ALLOWED_MIME_TYPES = ['image/jpeg', 'image/png', 'image/gif', 'image/webp']
+export const ALLOWED_MIME_TYPES = ['image/jpeg', 'image/png', 'image/gif', 'image/webp']
+// The longest data URL a file of MAX_FILE_SIZE can become (base64 plus the `data:image/…;base64,` prefix)
+export const MAX_IMAGE_DATA_LENGTH = Math.ceil(MAX_FILE_SIZE / 3) * 4 + 64
 
 // ── Sender ────────────────────────────────────────────────────────────────────
 
@@ -108,10 +110,18 @@ export async function sendImageFile(swarm, file, channelName, identity, scope) {
  *   const msg = receiver.onChunk(detail)
  *   if (msg) msgStore.receiveMessage(msg) // reassembly complete
  */
+// What a peer may ask us to hold for it: the transfers of a file the app can send, a few at a time, for a limited time.
+// The signature is only checked once the file is complete, so these are what keep a peer from using up our memory.
+const MAX_CHUNKS = Math.ceil(MAX_IMAGE_DATA_LENGTH / CHUNK_SIZE)
+const MAX_TRANSFERS_PER_PEER = 3
+const TRANSFER_TIMEOUT_MS = 2 * 60 * 1000
+
 export class FileReceiver {
-  constructor() {
-    // fileId → { meta, chunks: string[] }
+  /** @param {{ now?: () => number }} [opts] */
+  constructor({ now = Date.now } = {}) {
+    // fileId → { meta, chunks: string[], received, startedAt }
     this._transfers = new Map()
+    this._now = now
   }
 
   /** Register incoming file metadata. */
@@ -129,6 +139,14 @@ export class FileReceiver {
     timestamp,
     sig,
   }) {
+    if (typeof fileId !== 'string' || this._transfers.has(fileId)) return
+    if (!Number.isInteger(totalChunks) || totalChunks < 1 || totalChunks > MAX_CHUNKS) return
+    if (!ALLOWED_MIME_TYPES.includes(mimeType) || !(size <= MAX_FILE_SIZE)) return
+    this._dropExpired()
+    let ofPeer = 0
+    for (const t of this._transfers.values()) if (t.meta.peerId === peerId) ofPeer++
+    if (ofPeer >= MAX_TRANSFERS_PER_PEER) return
+
     // Build identity from either the legacy `identity` field or the new flat fields
     const resolvedIdentity =
       identity ??
@@ -150,7 +168,13 @@ export class FileReceiver {
       },
       chunks: new Array(totalChunks).fill(null),
       received: 0,
+      startedAt: this._now(),
     })
+  }
+
+  _dropExpired() {
+    const oldest = this._now() - TRANSFER_TIMEOUT_MS
+    for (const [id, t] of this._transfers) if (t.startedAt < oldest) this._transfers.delete(id)
   }
 
   /**
@@ -160,7 +184,9 @@ export class FileReceiver {
    */
   onChunk({ fileId, index, data, peerId }) {
     const transfer = this._transfers.get(fileId)
-    if (!transfer) return null
+    if (!transfer || transfer.meta.peerId !== peerId) return null // only the sender fills its own file
+    if (!Number.isInteger(index) || index < 0 || index >= transfer.chunks.length) return null
+    if (typeof data !== 'string' || data.length > CHUNK_SIZE) return null
     if (transfer.chunks[index] !== null) return null // duplicate
 
     transfer.chunks[index] = data

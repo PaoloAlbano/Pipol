@@ -67,7 +67,7 @@ Every setting is an `-e NAME=value` (or `--env-file`) on the container it belong
 - **`TRUST_PROXY_HOPS`**: the relay's default is `1`, which is right behind one proxy. When browsers connect to it directly, as above, use `0`: with `1` the relay would believe the `X-Forwarded-For` header the client sends, which anyone can forge, and the `/ice` rate limit could be bypassed. With a proxy or load balancer in front, set as many hops as you have.
 - **Limits** to reproduce a small hosting plan: `--cpus 0.5 --memory 512m`.
 
-**Auth** (`-e`): `PIPOL_MASTER_KEY_V1`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `ALLOWED_ORIGINS`, `PIPOL_CURRENT_KEY_VERSION`, `PIPOL_RETIRED_VERSIONS`. See below.
+**Auth** (`-e`): `PIPOL_MASTER_KEY_V1`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `ALLOWED_ORIGINS`, `PIPOL_CURRENT_KEY_VERSION`, `PIPOL_RETIRED_VERSIONS`, `DERIVE_RATE_LIMIT` (sign-ins per minute per client address, default `30`), `TRUST_PROXY_HOPS` (reverse proxies in front of it, default `1`, as for the relay). Request bodies over 16 KB are refused. See below.
 
 ### Sign-in providers (auth)
 

@@ -146,8 +146,23 @@ wssDHT.on('connection', (socket, req) => {
 // ── Signaling WebSocket server (path: /signal) ───────────────────────────────
 // Simple room-based WebSocket signaling for browser-to-browser WebRTC.
 // Signals and relay-data payloads are sealed by the clients (end-to-end): the relay forwards opaque data.
-const wssSignal = new WebSocketServer({ noServer: true })
+// Limits, so that nobody (no account is needed to connect) can use up the relay's memory. Each can be set in the
+// environment; see docs/relay.md.
+const envNumber = (name, fallback) => {
+  const value = Number(process.env[name])
+  return Number.isFinite(value) && value > 0 ? value : fallback
+}
+// The biggest legitimate message is one image (5 MB, as a data URL, sealed): a page of the history carries one at most
+const MAX_MESSAGE_BYTES = envNumber('MAX_MESSAGE_MB', 16) * 1024 * 1024
+const MAX_PEERS_PER_ROOM = envNumber('MAX_PEERS_PER_ROOM', 100)
+const MAX_CONNECTIONS_PER_IP = envNumber('MAX_CONNECTIONS_PER_IP', 50)
+// Room names are hashes and peer ids public keys (64 hex characters): anything much longer is not from the app
+const MAX_ID_LENGTH = 128
+const isId = (value) => typeof value === 'string' && value.length > 0 && value.length <= MAX_ID_LENGTH
+
+const wssSignal = new WebSocketServer({ noServer: true, maxPayload: MAX_MESSAGE_BYTES })
 const rooms = new Map() // roomCode → Map<peerId, ws>
+const connectionsPerIp = new Map() // ip → number of open signaling connections
 
 // Heartbeat: a ping every HEARTBEAT_INTERVAL_MS. A client that did not answer the previous one is gone (browsers
 // answer pings by themselves): it is dropped so its room does not keep a dead peer, and the traffic also stops
@@ -198,9 +213,22 @@ if (statsSeconds > 0) {
   }, statsSeconds * 1000).unref()
 }
 
-wssSignal.on('connection', (ws) => {
+wssSignal.on('connection', (ws, req) => {
   let peerId = null
   let roomCode = null
+
+  const ip = iceGuard.clientIp(req)
+  const open = (connectionsPerIp.get(ip) ?? 0) + 1
+  connectionsPerIp.set(ip, open)
+  ws.on('close', () => {
+    const left = (connectionsPerIp.get(ip) ?? 1) - 1
+    if (left > 0) connectionsPerIp.set(ip, left)
+    else connectionsPerIp.delete(ip)
+  })
+  if (open > MAX_CONNECTIONS_PER_IP) {
+    ws.close(1008, 'too many connections')
+    return
+  }
 
   ws.isAlive = true
   ws.on('pong', () => {
@@ -212,10 +240,20 @@ wssSignal.on('connection', (ws) => {
     try { msg = JSON.parse(raw) } catch { return }
 
     if (msg.type === 'join') {
+      // One room per connection: the app opens a new connection to join again. A second join would leave the first
+      // room's entry behind forever.
+      if (peerId !== null || !isId(msg.peerId) || !isId(msg.room)) {
+        ws.close(1008, 'invalid join')
+        return
+      }
+      const room = rooms.get(msg.room) ?? new Map()
+      if (room.size >= MAX_PEERS_PER_ROOM && !room.has(msg.peerId)) {
+        ws.close(1008, 'room full')
+        return
+      }
       peerId = msg.peerId
       roomCode = msg.room
-      if (!rooms.has(roomCode)) rooms.set(roomCode, new Map())
-      const room = rooms.get(roomCode)
+      rooms.set(roomCode, room)
 
       // Notify new peer about all existing peers, and existing peers about newcomer
       for (const [existingId, existingWs] of room) {

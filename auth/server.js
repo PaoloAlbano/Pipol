@@ -35,10 +35,59 @@ function sendJson(res, status, body, origin) {
   res.end(JSON.stringify(body))
 }
 
+// A /derive request is a few hundred bytes: reading more would only let anybody fill the server's memory
+const MAX_BODY_BYTES = 16 * 1024
+
+// /derive calls the provider (GitHub, Google…) on every request: at most DERIVE_RATE_LIMIT per minute and client address.
+// The address is read through TRUST_PROXY_HOPS reverse proxies (from the right of X-Forwarded-For, which a client can
+// only prepend to), as the relay does.
+const RATE_WINDOW_MS = 60_000
+const RATE_LIMIT = Number(process.env.DERIVE_RATE_LIMIT) || 30
+const PROXY_HOPS =
+  process.env.TRUST_PROXY_HOPS === undefined || process.env.TRUST_PROXY_HOPS === ''
+    ? 1
+    : Number(process.env.TRUST_PROXY_HOPS)
+const buckets = new Map() // ip → { count, resetAt }
+
+function clientIp(req) {
+  const socketIp = req.socket.remoteAddress ?? 'unknown'
+  if (!PROXY_HOPS) return socketIp
+  const forwarded = String(req.headers['x-forwarded-for'] ?? '')
+    .split(',')
+    .map((p) => p.trim())
+    .filter(Boolean)
+  return forwarded.length === 0 ? socketIp : forwarded[Math.max(forwarded.length - PROXY_HOPS, 0)]
+}
+
+function allowDerive(req) {
+  const now = Date.now()
+  if (buckets.size > 5000) {
+    for (const [key, b] of buckets) if (b.resetAt <= now) buckets.delete(key)
+  }
+  const ip = clientIp(req)
+  let bucket = buckets.get(ip)
+  if (!bucket || bucket.resetAt <= now) {
+    bucket = { count: 0, resetAt: now + RATE_WINDOW_MS }
+    buckets.set(ip, bucket)
+  }
+  bucket.count++
+  return bucket.count <= RATE_LIMIT
+}
+
 function readBody(req) {
   return new Promise((resolve, reject) => {
     let data = ''
-    req.on('data', (chunk) => (data += chunk))
+    let size = 0
+    req.on('data', (chunk) => {
+      size += chunk.length
+      if (size > MAX_BODY_BYTES) {
+        req.removeAllListeners('data')
+        req.removeAllListeners('end')
+        reject(new Error('too-large'))
+        return
+      }
+      data += chunk
+    })
     req.on('end', () => {
       try {
         resolve(JSON.parse(data))
@@ -94,10 +143,22 @@ async function handleRequest(req, res) {
   }
 
   if (url.pathname === '/derive' && req.method === 'POST') {
+    if (!allowDerive(req)) {
+      res.setHeader('Retry-After', String(RATE_WINDOW_MS / 1000))
+      sendJson(res, 429, { error: 'rate-limited' }, origin)
+      return
+    }
     let body
     try {
       body = await readBody(req)
-    } catch {
+    } catch (err) {
+      if (err.message === 'too-large') {
+        // Stop reading what is left of the body: close the connection once the answer is sent
+        res.setHeader('Connection', 'close')
+        sendJson(res, 413, { error: 'too-large' }, origin)
+        res.on('finish', () => req.destroy())
+        return
+      }
       sendJson(res, 400, { error: 'invalid-json' }, origin)
       return
     }

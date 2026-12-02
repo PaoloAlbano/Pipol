@@ -124,7 +124,7 @@ describe('MessageStore — receiveMessage', () => {
     expect(store._channelMessages).toHaveLength(0)
   })
 
-  it('accepts image messages regardless of content length, and binds the signature to the image', async () => {
+  it('accepts an image message, and binds the signature to the image', async () => {
     const store = await getMessageStore()
     const imageData = 'data:image/png;base64,' + 'A'.repeat(20000)
     const msg = makeMsg(bob, { type: 'image', content: '', imageData, fileName: 'a.png', fileSize: 12 })
@@ -134,6 +134,28 @@ describe('MessageStore — receiveMessage', () => {
     const other = await getMessageStore()
     other.receiveMessage({ ...msg, id: msg.id, imageData: 'data:image/png;base64,BBBB' })
     expect(other._channelMessages).toHaveLength(0)
+  })
+
+  it('drops an image message bigger than a 5 MB file', async () => {
+    const store = await getMessageStore()
+    const imageData = 'data:image/png;base64,' + 'A'.repeat(8 * 1024 * 1024)
+    store.receiveMessage(makeMsg(bob, { type: 'image', content: '', imageData, fileName: 'a.png', fileSize: 1 }))
+    expect(store._channelMessages).toHaveLength(0)
+  })
+
+  it('drops an image message whose content is longer than a text message may be', async () => {
+    const store = await getMessageStore()
+    const imageData = 'data:image/png;base64,AAAA'
+    store.receiveMessage(makeMsg(bob, { type: 'image', content: 'x'.repeat(15000), imageData }))
+    expect(store._channelMessages).toHaveLength(0)
+  })
+
+  it('drops an image message that is not one of the image types the app sends', async () => {
+    const store = await getMessageStore()
+    for (const imageData of ['data:image/svg+xml;base64,PHN2Zz4=', 'https://example.com/a.png', undefined]) {
+      store.receiveMessage(makeMsg(bob, { type: 'image', content: '', imageData }))
+    }
+    expect(store._channelMessages).toHaveLength(0)
   })
 
   it('keeps only the signed fields: flags added by the sender are dropped', async () => {
@@ -483,6 +505,18 @@ describe('MessageStore — Hypercore cores and local storage', () => {
     expect((await store.getHistory()).map((m) => m.id)).toEqual(['old-mine', 'old-theirs'])
   })
 
+  it('does not load back a stored message bigger than the limits (saved before they existed)', async () => {
+    const { persistMessage } = await import('../../src/p2p/db.js')
+    const imageData = 'data:image/png;base64,' + 'A'.repeat(8 * 1024 * 1024)
+    await persistMessage(SCOPE, makeMsg(bob, { id: 'huge', type: 'image', content: '', imageData }))
+    await persistMessage(SCOPE, makeMsg(bob, { id: 'fine' }))
+
+    const store = await getMessageStore(alice)
+    mocks.store = { get: () => ({ ready: () => Promise.resolve(), on() {}, key: new Uint8Array(32), length: 0 }) }
+    await store.init()
+    expect(store._channelMessages.map((m) => m.id)).toEqual(['fine'])
+  })
+
   it('restores stored edits and deletions after a restart', async () => {
     const store = await getMessageStore(alice)
     mocks.store = { get: () => ({ ready: () => Promise.resolve(), on() {}, key: new Uint8Array(32), length: 0 }) }
@@ -497,5 +531,17 @@ describe('MessageStore — Hypercore cores and local storage', () => {
     await reopened.init()
     expect((await shown(reopened, 'kept-1')).content).toBe('edited text')
     expect((await shown(reopened, 'kept-2')).deleted).toBe(true)
+  })
+})
+
+describe('historyPages', () => {
+  it('splits the history in order into pages of the given size, with a big message on a page of its own', async () => {
+    vi.resetModules()
+    const { historyPages } = await import('../../src/p2p/autobase.js')
+    const small = (id) => ({ id, content: 'x'.repeat(40) })
+    const big = { id: 'big', content: 'x'.repeat(500) }
+    const pages = historyPages([small('a'), small('b'), big, small('c')], 130)
+    expect(pages.map((p) => p.map((m) => m.id))).toEqual([['a', 'b'], ['big'], ['c']])
+    expect(historyPages([])).toEqual([])
   })
 })
