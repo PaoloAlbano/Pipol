@@ -24,11 +24,11 @@ There are no CDN fonts or other third-party assets.
 
    With an internal coturn behind `/ice`, calls use only your servers, but chat connections still query Google's STUN. Until the default is configurable, block outbound UDP to ports 3478 and 19302 at your firewall: peers on the same network should still connect through their local addresses.
 2. **Emoji images.** The emoji picker loads OpenMoji SVGs from `cdn.jsdelivr.net` (`src/p2p/emoji-wordlist.js`). If blocked, the picker shows broken images.
-3. **The relay's DHT node.** `relay/server.js` starts a `hyperdht` node that contacts the public Holepunch bootstrap nodes. Without internet the relay still starts (about 6 seconds slower, measured with an unreachable bootstrap) and signalling (`/signal`) does not depend on it.
+
+The relay no longer contacts the outside world: its `hyperdht` node, which reached the public Holepunch bootstrap nodes, only starts with `DHT_RELAY_ENABLED=true`, and the app does not need it (it only uses `/signal`).
 
 ## Planned
 
 - A configurable STUN list (`VITE_STUN_URLS`, or `none`), applied to chat connections, to "Off" in Settings and to the fallback.
 - A configurable base URL for the emoji images, or assets served locally (OpenMoji is CC BY-SA 4.0).
-- Relay: `DHT_BOOTSTRAP` (internal nodes) and `DHT_DISABLED=true`, after checking that the app only needs `/signal`.
 - A check, with a test, that nothing else is fetched from outside at runtime (fonts, scripts, OIDC providers).

@@ -48,6 +48,16 @@ vi.mock('../providers.json', () => ({
       jwksUriSuffix: '/oauth2/v1/keys',
       clientIdVar: 'PIPOL_OKTA_CLIENT_ID',
     },
+    {
+      id: 'gitlab',
+      name: 'GitLab',
+      icon: null,
+      type: 'oauth2',
+      authorizationEndpoint: 'https://gitlab.com/oauth/authorize',
+      tokenEndpoint: 'https://gitlab.com/oauth/token',
+      userinfoEndpoint: 'https://gitlab.com/api/v4/user',
+      clientIdVar: 'PIPOL_GITLAB_CLIENT_ID',
+    },
   ],
 }))
 
@@ -448,6 +458,32 @@ describe('derive — error cases', () => {
 // ---------------------------------------------------------------------------
 // DeriveError
 // ---------------------------------------------------------------------------
+
+describe('derive — only tokens issued to Pipol', () => {
+  it('does not accept an access token sent by the caller for an OAuth2 provider', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: () => Promise.resolve({ id: 12345678 }) })
+    vi.stubGlobal('fetch', fetchMock)
+
+    await expect(derive({ token: 'gho_token-of-another-app', provider: 'github' }, makeEnv())).rejects.toMatchObject({
+      code: 'missing-fields',
+      status: 400,
+    })
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('leaves out an OIDC provider whose client id is not configured', async () => {
+    const env = makeEnv({ PIPOL_OKTA_CLIENT_ID: undefined })
+    expect(getPublicProviders(env).map((p) => p.id)).not.toContain('okta')
+    await expect(derive({ token: 'jwt.token.sig', provider: 'okta' }, env)).rejects.toMatchObject({
+      code: 'unknown-provider',
+    })
+  })
+
+  it('leaves out an OAuth2 provider whose client id is not configured', () => {
+    expect(getPublicProviders(makeEnv()).map((p) => p.id)).not.toContain('gitlab')
+    expect(getPublicProviders(makeEnv({ PIPOL_GITLAB_CLIENT_ID: 'gl' })).map((p) => p.id)).toContain('gitlab')
+  })
+})
 
 describe('DeriveError', () => {
   it('exposes code and status properties', () => {

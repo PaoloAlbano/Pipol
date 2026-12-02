@@ -14,9 +14,15 @@ const PORT = process.env.PORT || 8787
 const versionInfo = getVersionInfo()
 console.log(`[relay] running ${describeVersion(versionInfo)}`)
 
-const dht = new DHT()
-await dht.ready()
-console.log('[relay] DHT node ready')
+// DHT_RELAY_ENABLED=true: also serve a Hyperswarm DHT relay for browsers on `/`. The app does not use it (it only
+// talks to /signal), and without a check it would let anybody use this server as a DHT node, so it is off by default.
+const dhtRelayEnabled = process.env.DHT_RELAY_ENABLED === 'true'
+let dht = null
+if (dhtRelayEnabled) {
+  dht = new DHT()
+  await dht.ready()
+  console.log('[relay] DHT node ready, DHT relay on / (DHT_RELAY_ENABLED)')
+}
 
 // LOG_HIDE_SENSITIVE=true: do not log who connects, to which room, or from which address
 const hideSensitive = process.env.LOG_HIDE_SENSITIVE === 'true'
@@ -292,20 +298,22 @@ wssSignal.on('connection', (ws) => {
 server.on('upgrade', (req, socket, head) => {
   if (req.url === '/signal') {
     wssSignal.handleUpgrade(req, socket, head, (ws) => wssSignal.emit('connection', ws, req))
-  } else {
+  } else if (dhtRelayEnabled && req.url === '/') {
     wssDHT.handleUpgrade(req, socket, head, (ws) => wssDHT.emit('connection', ws, req))
+  } else {
+    socket.end('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n')
   }
 })
 
 server.listen(PORT, '0.0.0.0', () => {
   console.log(`[relay] Listening on port ${PORT}`)
-  console.log(`[relay]   DHT relay:  /`)
+  if (dhtRelayEnabled) console.log(`[relay]   DHT relay:  /`)
   console.log(`[relay]   Signaling:  /signal`)
 })
 
 process.on('SIGINT', async () => {
   console.log('\n[relay] Shutting down…')
-  await dht.destroy()
+  await dht?.destroy()
   process.exit(0)
 })
 

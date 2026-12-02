@@ -21,11 +21,15 @@ import PROVIDER_CONFIGS from '../providers.json' with { type: 'json' }
  *   - "oidc" (default): standard OIDC with id_token and JWKS verification.
  *     Requires issuer + jwksUri (derived from issuer if not set explicitly).
  *   - "oauth2": plain OAuth2 (e.g. GitHub). No id_token — identity is resolved
- *     by calling userinfoEndpoint with the access_token.
+ *     by calling userinfoEndpoint with the access_token obtained by exchanging the code here.
  *     Requires authorizationEndpoint + tokenEndpoint + userinfoEndpoint.
+ * Both require a client id (the one of Pipol at that provider).
  */
 function resolveProvider(config, env) {
   const clientId = config.clientId ?? (config.clientIdVar ? env[config.clientIdVar] : null)
+  // Without our own client id a token cannot be tied to Pipol: an id_token issued to any other app (or, for OAuth2,
+  // any access token of the user) would be accepted, and would give that user's server secret.
+  if (!clientId) return null
 
   if (config.type === 'oauth2') {
     if (!config.authorizationEndpoint || !config.tokenEndpoint || !config.userinfoEndpoint)
@@ -134,27 +138,22 @@ export async function derive(
 
   let sub
   if (providerConfig.type === 'oauth2') {
-    if (code) {
-      // Server-side code exchange (e.g. GitHub: token endpoint doesn't support CORS)
-      if (!code_verifier || !redirect_uri) throw new DeriveError('missing-fields', 400)
-      const accessToken = await exchangeCode(
-        {
-          code,
-          code_verifier,
-          redirect_uri,
-          clientId: providerConfig.clientId,
-          clientSecret: providerConfig.clientSecret,
-        },
-        providerConfig.tokenEndpoint,
-        providerName
-      )
-      sub = await resolveSubFromUserinfo(accessToken, providerConfig.userinfoEndpoint, providerName)
-    } else {
-      // Direct access_token path (kept for flexibility)
-      const rawToken = token ?? id_token
-      if (!rawToken || typeof rawToken !== 'string') throw new DeriveError('missing-fields', 400)
-      sub = await resolveSubFromUserinfo(rawToken, providerConfig.userinfoEndpoint, providerName)
-    }
+    // Only a code exchanged here, with Pipol's client credentials. An access token sent by the caller is not accepted:
+    // the userinfo endpoint answers for a token of any app (or a personal token), so it would not prove the user
+    // signed in to Pipol, and whoever got hold of such a token would get the user's server secret.
+    if (!code || !code_verifier || !redirect_uri) throw new DeriveError('missing-fields', 400)
+    const accessToken = await exchangeCode(
+      {
+        code,
+        code_verifier,
+        redirect_uri,
+        clientId: providerConfig.clientId,
+        clientSecret: providerConfig.clientSecret,
+      },
+      providerConfig.tokenEndpoint,
+      providerName
+    )
+    sub = await resolveSubFromUserinfo(accessToken, providerConfig.userinfoEndpoint, providerName)
   } else {
     // Standard OIDC: verify id_token JWT signature + claims
     let rawToken
@@ -186,9 +185,10 @@ export async function derive(
     }
     try {
       const JWKS = createRemoteJWKSet(new URL(providerConfig.jwksUri))
-      const verifyOptions = { issuer: providerConfig.issuer }
-      if (providerConfig.clientId) verifyOptions.audience = providerConfig.clientId
-      const { payload } = await jwtVerify(rawToken, JWKS, verifyOptions)
+      const { payload } = await jwtVerify(rawToken, JWKS, {
+        issuer: providerConfig.issuer,
+        audience: providerConfig.clientId,
+      })
       sub = payload.sub
     } catch (err) {
       console.error(

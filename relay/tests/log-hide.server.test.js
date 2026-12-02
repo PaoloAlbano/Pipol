@@ -9,7 +9,13 @@ import { startRelay } from './helpers/start-relay.js'
 const ROOM = 'quick-room-secret-code'
 const PEER = 'peer-abcdef123456'
 const CLIENT_IP = '203.0.113.77'
-const BASE = { TURN_URLS: 'turn:turn.test:3478', TURN_SECRET: 's', ICE_RATE_LIMIT: '2', TRUST_PROXY_HOPS: '1' }
+const BASE = {
+  TURN_URLS: 'turn:turn.test:3478',
+  TURN_SECRET: 's',
+  ICE_RATE_LIMIT: '2',
+  TRUST_PROXY_HOPS: '1',
+  DHT_RELAY_ENABLED: 'true',
+}
 
 function iceRequest(port) {
   return new Promise((resolve, reject) => {

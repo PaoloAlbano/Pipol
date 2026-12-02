@@ -8,7 +8,7 @@
 |------|------|-------|
 | `GET /` | Health check, answers `OK` | Used by load balancers and tests |
 | `WebSocket /signal` | Room-based signalling: peers join a room and exchange WebRTC offers/answers and ICE candidates. Also the `relay-data` fallback when a data channel cannot open | Main entry point of the app |
-| `WebSocket /` | DHT relay for browsers (`@hyperswarm/dht-relay`) | Needs the relay's `hyperdht` node |
+| `WebSocket /` | DHT relay for browsers (`@hyperswarm/dht-relay`) | Off unless `DHT_RELAY_ENABLED=true`: the app does not use it, and it would let anybody use the server as a DHT node. Any other WebSocket path answers 404 |
 | `GET /ice` | ICE servers (STUN/TURN) with short-lived credentials | Protected, see [Protecting `/ice`](#protecting-ice). `ICE_DISABLED=true` turns it off |
 
 Run it with `make start-relay` (or `cd relay && npm start`), or with the Docker image built from `relay/Dockerfile`. It listens on `PORT` (default `8787`).
@@ -26,6 +26,7 @@ The relay is configured only through environment variables. Nothing is required:
 | `HEARTBEAT_INTERVAL_MS` | `25000` | How often each signaling connection is pinged. A client that did not answer the previous ping is dropped, so its room does not keep a dead peer; the pings also keep proxies and load balancers from closing connections that look idle |
 | `PEER_LEFT_GRACE_MS` | `10000` | How long a signaling connection that drops without saying goodbye (a phone changing network, a tunnel) can take to come back with the same peer id before the others in the room are told the peer left (`peer-left`). Meanwhile their calls carry on. A client that leaves on purpose says so and is dropped at once. `0` tells the room as soon as the connection closes |
 | `MAX_CLIENT_BUFFER_MB` | `32` | A client whose send buffer grows past this (it cannot keep up with what the room sends) is disconnected instead of using the relay's memory; it reconnects and catches up through the history sync |
+| `DHT_RELAY_ENABLED` | off | `true` serves the Hyperswarm DHT relay on `WebSocket /`, with no origin check or limits. The app does not need it |
 | `RELAY_STATS_INTERVAL_SEC` | off | `N` writes a line every N seconds with the load (`connections`, `rooms`, `rss`, `heap`, `slowClientsClosed`). No identifiers, so it is safe with `LOG_HIDE_SENSITIVE` |
 
 ### TURN provider

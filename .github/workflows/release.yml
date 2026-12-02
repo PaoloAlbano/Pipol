@@ -21,8 +21,13 @@ concurrency:
 
 jobs:
   release:
-    # The tests of that commit passed
-    if: ${{ github.event.workflow_run.conclusion == 'success' }}
+    # The tests of that commit passed, and they ran on a push to main of this repository. CI also runs on pull requests,
+    # forks included, and `branches: [main]` above only compares the branch name, which a fork can also call `main`:
+    # without this, the code of a fork would run here with a token that can write the repository.
+    if: >-
+      ${{ github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_repository.full_name == github.repository }}
     runs-on: ubuntu-24.04
     outputs:
       released: ${{ steps.next.outputs.release }}
@@ -34,6 +39,11 @@ jobs:
         with:
           ref: ${{ github.event.workflow_run.head_sha }}
           fetch-depth: 0 # the history and the tags decide the version
+
+      - name: Check that the commit is on main
+        env:
+          SHA: ${{ github.event.workflow_run.head_sha }}
+        run: git merge-base --is-ancestor "$SHA" origin/main
 
       - uses: actions/setup-node@v7
         with:
