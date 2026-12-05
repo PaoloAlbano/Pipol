@@ -378,6 +378,12 @@ export async function startScreenShare() {
   })
   const [screenTrack] = screenStream.getVideoTracks()
   if (!screenTrack) return null
+  // A shared screen is mostly text: when the encoder has to choose, it keeps it sharp and lowers the frame rate
+  try {
+    screenTrack.contentHint = 'detail'
+  } catch {
+    // not supported
+  }
 
   _screenStream = screenStream
   _screenTrack = screenTrack

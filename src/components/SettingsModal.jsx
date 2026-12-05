@@ -2,6 +2,8 @@ import React, { useState, useEffect } from 'react'
 import {
   getVideoQuality,
   setVideoQuality,
+  getDataUsage,
+  setDataUsage,
   getRelayUrl,
   setRelayUrl,
   setMirrorVideo,
@@ -12,6 +14,7 @@ import {
   getStoredIdentityMeta,
 } from '../p2p/storage.js'
 import { applyVideoQuality } from '../webrtc/media.js'
+import { applyDataUsage, dataMode } from '../webrtc/dataUsage.js'
 import {
   parseIceUrls,
   validateIceServers,
@@ -38,6 +41,12 @@ const QUALITIES = [
   { value: 'max', label: 'Max', desc: 'Up to 4K · 60 fps' },
 ]
 
+const DATA_USAGES = [
+  { value: 'auto', label: 'Auto', desc: 'Saver on slow or metered networks' },
+  { value: 'saver', label: 'Saver', desc: 'About a tenth of the data' },
+  { value: 'normal', label: 'Normal', desc: 'As the video quality allows' },
+]
+
 export default function SettingsModal({
   identity,
   onUsernameChange,
@@ -56,6 +65,7 @@ export default function SettingsModal({
   const [name, setName] = useState(identity.username)
   const [nameError, setNameError] = useState('')
   const [quality, setQuality] = useState(getVideoQuality)
+  const [dataUsage, setDataUsageState] = useState(getDataUsage)
   const [relayUrl, setRelayUrlState] = useState(getRelayUrl)
   const [relayError, setRelayError] = useState('')
   const [iceMode, setIceMode] = useState(() => getIceSettings().mode)
@@ -155,6 +165,8 @@ export default function SettingsModal({
     setIceSettings(iceSettings)
     setVideoQuality(quality)
     applyVideoQuality(quality)
+    setDataUsage(dataUsage)
+    applyDataUsage()
     setRelayUrl(trimmedRelay)
     setMirrorVideo(mirrorVideo)
 
@@ -240,6 +252,37 @@ export default function SettingsModal({
                 connection goes down to 1080p at 25 fps. It needs a powerful device.
               </p>
             )}
+          </div>
+
+          <div className="settings-section">
+            <label className="settings-label">Data usage in calls</label>
+            <div className="settings-quality-group" role="radiogroup" aria-label="Data usage in calls">
+              {DATA_USAGES.map((d) => (
+                <label
+                  key={d.value}
+                  className={`settings-quality-option ${dataUsage === d.value ? 'settings-quality-option--active' : ''}`}
+                >
+                  <input
+                    type="radio"
+                    name="data-usage"
+                    value={d.value}
+                    checked={dataUsage === d.value}
+                    onChange={() => setDataUsageState(d.value)}
+                  />
+                  <span className="settings-quality-label">{d.label}</span>
+                  <span className="settings-quality-desc">{d.desc}</span>
+                </label>
+              ))}
+            </div>
+            <p className="settings-hint">
+              {dataUsage === 'normal'
+                ? 'Calls send what the video quality allows.'
+                : 'Saver sends a small picture at 15 fps, voice at 24 kbps and a shared screen at 5 fps, whatever the video quality.'}
+              {dataUsage === 'auto' &&
+                (dataMode('auto') === 'saver'
+                  ? ' Your browser reports a slow or metered network: saver is on now.'
+                  : ' Saver turns on when your browser reports a slow or metered network (most browsers do not tell).')}
+            </p>
           </div>
 
           <div className="settings-section">

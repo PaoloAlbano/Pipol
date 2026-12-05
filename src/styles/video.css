@@ -280,7 +280,9 @@
 .video-stats-route,
 .video-stats-path,
 .video-stats-rtt,
-.video-stats-bytes {
+.video-stats-bytes,
+.video-stats-codec,
+.video-stats-saver {
   font-size: 10px;
   font-family: 'SF Mono', 'Fira Mono', monospace;
   color: #e0e0e0;
@@ -300,6 +302,12 @@
 }
 .video-stats-bytes {
   color: #82c4f8;
+}
+.video-stats-codec {
+  color: #c9b6ff;
+}
+.video-stats-saver {
+  color: #ffb454;
 }
 
 /* ── Responsive ───────────────────────────────────────────────── */

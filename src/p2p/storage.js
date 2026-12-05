@@ -20,12 +20,22 @@ const SHOW_STATS_KEY = 'p2p-chat:show-stats'
 const RELAY_URL_KEY = 'p2p-chat:relay-url'
 const MIRROR_VIDEO_KEY = 'p2p-chat:mirror-video'
 const ICE_SETTINGS_KEY = 'p2p-chat:ice-settings'
+const DATA_USAGE_KEY = 'p2p-chat:data-usage'
 
 export function getVideoQuality() {
   return localStorage.getItem(QUALITY_KEY) || '1080p'
 }
 export function setVideoQuality(q) {
   localStorage.setItem(QUALITY_KEY, q)
+}
+
+/** How much a call may send: 'auto' (default), 'saver' or 'normal' (see webrtc/dataUsage.js). */
+export function getDataUsage() {
+  const value = localStorage.getItem(DATA_USAGE_KEY)
+  return value === 'saver' || value === 'normal' ? value : 'auto'
+}
+export function setDataUsage(value) {
+  localStorage.setItem(DATA_USAGE_KEY, value)
 }
 
 export function getShowStats() {
