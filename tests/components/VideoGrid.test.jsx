@@ -587,6 +587,25 @@ describe('VideoGrid — stats overlay: connection route', () => {
     expect(container.querySelector('.video-stats-route').title).toMatch(/TURN relay server/)
   })
 
+  it('shows the video codec once when both ways use the same', () => {
+    const { container } = renderWithStats({ videoCodecSent: 'VP8', videoCodecReceived: 'VP8' })
+    expect(container.querySelector('.video-stats-codec').textContent).toBe('VP8')
+  })
+
+  it('shows the codec of each way when they differ, or the one there is', () => {
+    const { container, rerender } = renderWithStats({ videoCodecSent: 'H265', videoCodecReceived: 'AV1' })
+    expect(container.querySelector('.video-stats-codec').textContent).toBe('↑H265 ↓AV1')
+    rerender(null)
+    const only = renderWithStats({ videoCodecSent: null, videoCodecReceived: 'VP9' })
+    expect(only.container.querySelector('.video-stats-codec').textContent).toBe('↓VP9')
+  })
+
+  it('says when you send in the saver mode, and shows no codec without video', () => {
+    const { container } = renderWithStats({ dataMode: 'saver' })
+    expect(container.querySelector('.video-stats-saver')).not.toBeNull()
+    expect(container.querySelector('.video-stats-codec')).toBeNull()
+  })
+
   it('highlights a connection relayed through TURN, with its protocol', () => {
     const { container } = renderWithStats({
       localType: 'relay',

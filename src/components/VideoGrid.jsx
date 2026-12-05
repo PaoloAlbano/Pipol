@@ -255,6 +255,12 @@ function routeHelp(stats) {
   return 'Peer to peer over the internet, no server in between.'
 }
 
+/** "VP8" when both ways use the same codec, else "↑VP8 ↓AV1". */
+function codecLabel({ videoCodecSent: sent, videoCodecReceived: received }) {
+  if (sent && sent === received) return sent
+  return [sent && `↑${sent}`, received && `↓${received}`].filter(Boolean).join(' ')
+}
+
 function formatBytes(n) {
   if (n == null) return ''
   if (n < 1024) return `${n}B`
@@ -389,6 +395,16 @@ function VideoTile({
           {(stats.bytesSentPerSec != null || stats.bytesReceivedPerSec != null) && (
             <span className="video-stats-bytes">
               ↑{formatBytes(stats.bytesSentPerSec)}/s ↓{formatBytes(stats.bytesReceivedPerSec)}/s
+            </span>
+          )}
+          {(stats.videoCodecSent || stats.videoCodecReceived) && (
+            <span className="video-stats-codec" title="Video codec sent ↑ and received ↓">
+              {codecLabel(stats)}
+            </span>
+          )}
+          {stats.dataMode === 'saver' && (
+            <span className="video-stats-saver" title="You send little data to everyone (Settings → Data usage)">
+              data saver
             </span>
           )}
         </div>

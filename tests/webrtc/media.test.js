@@ -369,6 +369,12 @@ describe('startScreenShare', () => {
     await media.startScreenShare()
     expect(media.isScreenSharing()).toBe(true)
   })
+
+  it('asks the encoder to keep the text of the screen sharp', async () => {
+    await media.getLocalStream()
+    const { screenTrack } = await media.startScreenShare()
+    expect(screenTrack.contentHint).toBe('detail')
+  })
 })
 
 // ── stopScreenShare ────────────────────────────────────────────────────────────

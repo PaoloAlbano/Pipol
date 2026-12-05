@@ -3,7 +3,15 @@
  * What a connection may send for each quality profile.
  */
 
-import { DIRECT_FPS, FALLBACK_FPS, MAX_PROFILE, sendLimits, applySendLimits } from '../../src/webrtc/sendQuality.js'
+import {
+  DIRECT_FPS,
+  FALLBACK_FPS,
+  MAX_PROFILE,
+  sendLimits,
+  applySendLimits,
+  audioSendLimits,
+  screenSendLimits,
+} from '../../src/webrtc/sendQuality.js'
 
 describe('sendLimits', () => {
   it.each(['480p', '720p', '1080p'])('puts no limits on the %s profile, whatever the route', (profile) => {
@@ -93,5 +101,33 @@ describe('applySendLimits', () => {
     const sender = fakeSender([{}])
     sender.setParameters.mockRejectedValue(new Error('InvalidModificationError'))
     expect(await applySendLimits(sender, { maxFramerate: 25, scaleResolutionDownBy: 1 })).toBe(false)
+  })
+})
+
+describe('the saver data mode', () => {
+  it('sends a small picture at 15 fps and 250 kbps, whatever the profile and the route', () => {
+    for (const profile of ['480p', '1080p', MAX_PROFILE]) {
+      expect(sendLimits(profile, 'direct', { width: 1920, height: 1080 }, 'saver')).toEqual({
+        maxFramerate: 15,
+        maxBitrate: 250_000,
+        scaleResolutionDownBy: 3,
+      })
+    }
+  })
+
+  it('scales by the short side, so a phone held upright gets the same size', () => {
+    expect(sendLimits('720p', 'unknown', { width: 720, height: 1280 }, 'saver').scaleResolutionDownBy).toBe(2)
+  })
+
+  it('does not scale up a small picture, or one of unknown size', () => {
+    expect(sendLimits('480p', 'unknown', { width: 320, height: 240 }, 'saver').scaleResolutionDownBy).toBe(1)
+    expect(sendLimits('480p', 'unknown', {}, 'saver').scaleResolutionDownBy).toBe(1)
+  })
+
+  it('lowers the audio bitrate and the frame rate of a shared screen, only in the saver mode', () => {
+    expect(audioSendLimits('saver')).toEqual({ maxBitrate: 24_000 })
+    expect(screenSendLimits('saver')).toEqual({ maxBitrate: 600_000, maxFramerate: 5 })
+    expect(audioSendLimits('normal')).toBeNull()
+    expect(screenSendLimits('normal')).toBeNull()
   })
 })

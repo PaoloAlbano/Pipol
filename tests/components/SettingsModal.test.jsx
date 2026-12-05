@@ -24,6 +24,8 @@ const mockGetStoredIdentityMeta = vi.fn(() => ({
 vi.mock('../../src/p2p/storage.js', () => ({
   getVideoQuality: vi.fn(() => '1080p'),
   setVideoQuality: vi.fn(),
+  getDataUsage: vi.fn(() => 'auto'),
+  setDataUsage: vi.fn(),
   getRelayUrl: vi.fn(() => ''),
   setRelayUrl: vi.fn(),
   getMirrorVideo: vi.fn(() => true),
@@ -42,6 +44,11 @@ vi.mock('../../src/p2p/webauthn.js', () => ({
   removeBiometricUnlock: () => mockRemoveBiometricUnlock(),
 }))
 
+vi.mock('../../src/webrtc/dataUsage.js', () => ({
+  applyDataUsage: vi.fn(),
+  dataMode: vi.fn(() => 'normal'),
+}))
+
 vi.mock('../../src/webrtc/media.js', () => ({
   applyVideoQuality: vi.fn(),
 }))
@@ -49,6 +56,7 @@ vi.mock('../../src/webrtc/media.js', () => ({
 import SettingsModal from '../../src/components/SettingsModal.jsx'
 import * as storage from '../../src/p2p/storage.js'
 import * as media from '../../src/webrtc/media.js'
+import * as dataUsage from '../../src/webrtc/dataUsage.js'
 
 const DEFAULT_IDENTITY = {
   username: 'swift-fox',
@@ -115,6 +123,30 @@ describe('SettingsModal — rendering', () => {
 
     expect(storage.setVideoQuality).toHaveBeenCalledWith('max')
     expect(media.applyVideoQuality).toHaveBeenCalledWith('max')
+  })
+
+  it('saves and applies the data usage', async () => {
+    const user = userEvent.setup()
+    setup()
+    expect(screen.getByRole('radio', { name: /auto/i })).toBeChecked()
+    await user.click(screen.getByText('Saver'))
+    await user.click(screen.getByRole('button', { name: /save/i }))
+
+    expect(storage.setDataUsage).toHaveBeenCalledWith('saver')
+    expect(dataUsage.applyDataUsage).toHaveBeenCalled()
+  })
+
+  it('says whether the saver mode is on now when the data usage is Auto', () => {
+    dataUsage.dataMode.mockReturnValueOnce('saver')
+    setup()
+    expect(screen.getByText(/saver is on now/i)).toBeInTheDocument()
+  })
+
+  it('explains the normal data usage', async () => {
+    const user = userEvent.setup()
+    setup()
+    await user.click(screen.getByText('Normal'))
+    expect(screen.getByText(/calls send what the video quality allows/i)).toBeInTheDocument()
   })
 
   it('displays network stats toggle', () => {

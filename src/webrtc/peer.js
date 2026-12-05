@@ -24,7 +24,8 @@
 import { DEFAULT_ICE_SERVERS } from './ice.js'
 import { getVideoQuality } from '../p2p/storage.js'
 import { onVideoQualityChange } from './media.js'
-import { MAX_PROFILE, sendLimits, applySendLimits } from './sendQuality.js'
+import { MAX_PROFILE, sendLimits, audioSendLimits, screenSendLimits, applySendLimits } from './sendQuality.js'
+import { SAVER, dataMode as currentDataMode, onDataModeChange } from './dataUsage.js'
 import { sdpFingerprint } from './sdp.js'
 
 /** A connection that stays "disconnected" this long (ms) without healing by itself gets an ICE restart. */
@@ -58,6 +59,8 @@ export const ROUTE_LOG_DELAY_MS = 3000
 /** How often (ms) the route of a connection is checked, to raise or lower what the "max" profile sends. */
 export const QUALITY_POLL_MS = 3000
 
+const NO_LIMITS = JSON.stringify(null)
+
 const newHealth = () => ({
   lost: 0,
   received: 0,
@@ -75,7 +78,8 @@ export class WebRTCPeer extends EventTarget {
    * @param {boolean}      [polite]     Who yields when both sides send an offer at once. Must differ
    *                                    between the two ends; defaults to the non-initiator.
    * @param {RTCConfiguration} [rtcConfig]  ICE servers and policy (see webrtc/ice.js)
-   * @param {{ quality?: string }} [options]  `quality`: video quality profile (default: the user's setting)
+   * @param {{ quality?: string, dataMode?: string }} [options]  `quality`: video quality profile, `dataMode`: 'normal' or
+   *   'saver' (both default to the user's settings)
    */
   constructor(
     peerId,
@@ -84,7 +88,7 @@ export class WebRTCPeer extends EventTarget {
     screenStream = null,
     polite = !isInitiator,
     rtcConfig = { iceServers: DEFAULT_ICE_SERVERS },
-    { quality } = {}
+    { quality, dataMode } = {}
   ) {
     super()
     this.peerId = peerId
@@ -111,9 +115,12 @@ export class WebRTCPeer extends EventTarget {
     this._networkCleanup = null
 
     this._quality = quality ?? getVideoQuality()
-    this._appliedLimits = JSON.stringify(null) // what the video sender has been told (nothing yet)
+    this._dataMode = dataMode ?? currentDataMode()
+    // What each sender has been told (nothing yet)
+    this._applied = { video: NO_LIMITS, audio: NO_LIMITS, screen: NO_LIMITS }
     this._qualityTimer = null
     this._unsubscribeQuality = null
+    this._unsubscribeDataMode = null
     this._routeLogTimer = null
 
     this._status = 'connecting' // 'connecting' | 'connected' | 'poor' | 'reconnecting' | 'closed'
@@ -222,6 +229,7 @@ export class WebRTCPeer extends EventTarget {
     this._watchNetwork()
     this._armConnectTimers()
     this._unsubscribeQuality = onVideoQualityChange((quality) => this.setQualityProfile(quality))
+    this._unsubscribeDataMode = onDataModeChange((mode) => this.setDataMode(mode))
 
     if (this.isInitiator) {
       await this._sendOffer()
@@ -268,9 +276,15 @@ export class WebRTCPeer extends EventTarget {
     await this._pc.setLocalDescription(answer)
     this.dispatchEvent(new CustomEvent('answer', { detail: { sdp: this._pc.localDescription } }))
     this._initialDone = true
+    this._syncAfterNegotiation()
     // The offer had no place for a track of ours (the screen we are already sharing): offer it ourselves
     if (this._hasTrackWithoutPlace()) this._needsNegotiation = true
     await this._flushRenegotiation()
+  }
+
+  /** A sender added since the last negotiation may have refused its limits until now: they are tried again. */
+  _syncAfterNegotiation() {
+    if (this._pc?.connectionState === 'connected') this._syncQuality().catch(() => {})
   }
 
   // ── Recovering a connection ───────────────────────────────────────────────────
@@ -509,7 +523,7 @@ export class WebRTCPeer extends EventTarget {
     }
   }
 
-  // ── What the camera sends ─────────────────────────────────────────────────────
+  // ── What the camera, the microphone and the screen send ───────────────────────
 
   /**
    * Changes the video quality profile of this connection (see sendQuality.js).
@@ -522,27 +536,52 @@ export class WebRTCPeer extends EventTarget {
     this._managePolling()
   }
 
-  /** Tells the camera sender what it may send, given the profile and how the media reaches the other side. */
+  /**
+   * Changes the data mode of this connection (see dataUsage.js).
+   * @param {string} mode 'normal' | 'saver'
+   */
+  setDataMode(mode) {
+    if (this._closed || mode === this._dataMode) return
+    this._dataMode = mode
+    this._syncQuality().catch(() => {})
+    this._managePolling()
+  }
+
+  /** Tells each sender what it may send, given the profile, the data mode and how the media reaches the other side. */
   async _syncQuality() {
-    const sender = this._senders.video
-    if (this._closed || !this._pc || !sender?.track) return
+    if (this._closed || !this._pc) return
 
     let route = 'unknown'
-    if (this._quality === MAX_PROFILE && this._pc.connectionState === 'connected') {
+    if (this._watchesRoute() && this._senders.video?.track && this._pc.connectionState === 'connected') {
       const stats = await this.getConnectionStats().catch(() => null)
       if (this._closed) return
       if (stats) route = stats.relayed ? 'relayed' : 'direct'
     }
 
-    const limits = sendLimits(this._quality, route, sender.track.getSettings?.() ?? {})
-    const key = JSON.stringify(limits)
-    if (key === this._appliedLimits) return
-    if (await applySendLimits(sender, limits)) this._appliedLimits = key
+    const limitsOf = {
+      video: (track) => sendLimits(this._quality, route, track.getSettings?.() ?? {}, this._dataMode),
+      audio: () => audioSendLimits(this._dataMode),
+      screen: () => screenSendLimits(this._dataMode),
+    }
+    for (const kind of ['video', 'audio', 'screen']) {
+      const sender = this._senders[kind]
+      if (!sender?.track) continue
+      const limits = limitsOf[kind](sender.track)
+      const key = JSON.stringify(limits)
+      if (key === this._applied[kind]) continue
+      if (await applySendLimits(sender, limits)) this._applied[kind] = key
+      if (this._closed) return
+    }
+  }
+
+  /** Only the "max" profile depends on the route (and the saver mode overrides it). */
+  _watchesRoute() {
+    return this._quality === MAX_PROFILE && this._dataMode !== SAVER
   }
 
   /** The route can change during a call, so with the "max" profile it is looked at now and then. */
   _managePolling() {
-    const wanted = this._quality === MAX_PROFILE && this._pc?.connectionState === 'connected' && !this._closed
+    const wanted = this._watchesRoute() && this._pc?.connectionState === 'connected' && !this._closed
     if (wanted && !this._qualityTimer) {
       this._qualityTimer = setInterval(() => this._syncQuality().catch(() => {}), QUALITY_POLL_MS)
     } else if (!wanted && this._qualityTimer) {
@@ -570,6 +609,7 @@ export class WebRTCPeer extends EventTarget {
     await this._pc.setRemoteDescription(new RTCSessionDescription(sdp))
     await this._flushPendingCandidates()
     this._initialDone = true
+    this._syncAfterNegotiation()
     await this._flushRenegotiation()
   }
 
@@ -602,7 +642,7 @@ export class WebRTCPeer extends EventTarget {
 
   /** A new camera may deliver another size: the limits are worked out again. */
   _syncQualityForNewCamera() {
-    this._appliedLimits = this._quality === MAX_PROFILE ? null : JSON.stringify(null)
+    if (this._watchesRoute() || this._dataMode === SAVER) this._applied.video = null
     this._syncQuality().catch(() => {})
   }
 
@@ -625,7 +665,9 @@ export class WebRTCPeer extends EventTarget {
     if (this._closed || !this._pc || this._senders[kind]) return
     this.localStream = stream
     this._senders[kind] = this._pc.addTrack(track, stream)
+    this._applied[kind] = NO_LIMITS // a new sender has no limits yet
     if (kind === 'video') this._syncQualityForNewCamera()
+    else this._syncQuality().catch(() => {})
     this._needsNegotiation = true
     await this._flushRenegotiation()
   }
@@ -640,6 +682,8 @@ export class WebRTCPeer extends EventTarget {
     if (!track) return
     this.screenStream = stream
     this._senders.screen = this._pc.addTrack(track, stream)
+    this._applied.screen = NO_LIMITS
+    this._syncQuality().catch(() => {})
     this._needsNegotiation = true
     await this._flushRenegotiation()
   }
@@ -703,6 +747,7 @@ export class WebRTCPeer extends EventTarget {
     this._qualityTimer = null
     this._networkCleanup?.()
     this._unsubscribeQuality?.()
+    this._unsubscribeDataMode?.()
     this._pc?.close()
     this._pc = null
     this._setStatus('closed')
@@ -716,7 +761,9 @@ export class WebRTCPeer extends EventTarget {
   /**
    * Returns stats for the active ICE candidate pair.
    * `relayed` is true when the media goes through a TURN server (either side's candidate is a relay).
-   * @returns {Promise<{ localType, remoteType, relayed, relayProtocol, localAddress, remoteAddress, rtt, bytesSent, bytesReceived } | null>}
+   * `videoCodecSent` / `videoCodecReceived`: the video codecs in use each way (e.g. "VP8", "AV1"), null when none.
+   * `dataMode`: what this side sends with, 'normal' or 'saver'.
+   * @returns {Promise<{ localType, remoteType, relayed, relayProtocol, localAddress, remoteAddress, rtt, bytesSent, bytesReceived, videoCodecSent, videoCodecReceived, dataMode } | null>}
    */
   async getConnectionStats() {
     if (!this._pc) return null
@@ -726,6 +773,8 @@ export class WebRTCPeer extends EventTarget {
     let selectedId = null
     const pairs = []
     const candidates = {}
+    const codecs = {}
+    const rtp = []
 
     for (const s of report.values()) {
       if (s.type === 'transport' && s.selectedCandidatePairId) selectedId = s.selectedCandidatePairId
@@ -733,7 +782,14 @@ export class WebRTCPeer extends EventTarget {
       if (s.type === 'local-candidate' || s.type === 'remote-candidate') {
         candidates[s.id] = s
       }
+      if (s.type === 'codec') codecs[s.id] = s
+      if ((s.type === 'outbound-rtp' || s.type === 'inbound-rtp') && (s.kind ?? s.mediaType) === 'video') rtp.push(s)
     }
+    // "video/VP8" → "VP8"; a camera and a screen with the same codec are named once
+    const videoCodecs = (type) =>
+      [...new Set(rtp.filter((s) => s.type === type).map((s) => codecs[s.codecId]?.mimeType?.split('/')[1]))]
+        .filter(Boolean)
+        .join(' + ') || null
 
     const latest = (test) => pairs.filter(test).at(-1)
     const activePair =
@@ -757,6 +813,9 @@ export class WebRTCPeer extends EventTarget {
       rtt: activePair.currentRoundTripTime != null ? Math.round(activePair.currentRoundTripTime * 1000) : null,
       bytesSent: activePair.bytesSent ?? 0,
       bytesReceived: activePair.bytesReceived ?? 0,
+      videoCodecSent: videoCodecs('outbound-rtp'),
+      videoCodecReceived: videoCodecs('inbound-rtp'),
+      dataMode: this._dataMode,
     }
   }
 }

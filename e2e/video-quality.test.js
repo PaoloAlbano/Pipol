@@ -7,6 +7,7 @@ import { test, expect } from '@playwright/test'
 import { joinQuickRoom, startCall, joinCall } from './helpers.js'
 
 const QUALITY_KEY = 'p2p-chat:video-quality'
+const DATA_USAGE_KEY = 'p2p-chat:data-usage'
 
 function recordPeerConnections() {
   const Native = window.RTCPeerConnection
@@ -30,15 +31,25 @@ function cameraEncoding() {
   return sender ? sender.getParameters().encodings?.[0] : undefined
 }
 
+/** What the microphone sender of the call connection is allowed to send. */
+function microphoneEncoding() {
+  const pc = window.__pcs.find(
+    (p) => p.connectionState === 'connected' && p.getSenders().some((s) => s.track?.kind === 'video')
+  )
+  const sender = pc?.getSenders().find((s) => s.track?.kind === 'audio')
+  return sender ? sender.getParameters().encodings?.[0] : undefined
+}
+
 test.describe('Video quality', () => {
   test.setTimeout(120_000)
 
-  async function call(browser, quality) {
+  async function call(browser, quality, dataUsage = 'normal') {
     const room = `e2e-${Date.now()}-quality-${quality}`
     const contexts = [await browser.newContext(), await browser.newContext()]
     for (const ctx of contexts) {
       await ctx.addInitScript(recordPeerConnections)
       await ctx.addInitScript(([key, value]) => localStorage.setItem(key, value), [QUALITY_KEY, quality])
+      await ctx.addInitScript(([key, value]) => localStorage.setItem(key, value), [DATA_USAGE_KEY, dataUsage])
     }
     const [pageA, pageB] = await Promise.all(contexts.map((c) => c.newPage()))
     await Promise.all([joinQuickRoom(pageA, room, 'alice-e2e'), joinQuickRoom(pageB, room, 'bob-e2e')])
@@ -105,6 +116,40 @@ test.describe('Video quality', () => {
       await expect
         .poll(() => pageA.evaluate(cameraEncoding).then((e) => e?.maxFramerate), { timeout: 15000 })
         .toBeUndefined()
+    } finally {
+      await Promise.all(contexts.map((c) => c.close()))
+    }
+  })
+
+  test('the data saver limits the camera and the microphone, even with "max"', async ({ browser }) => {
+    const { contexts, pageA } = await call(browser, 'max', 'saver')
+    try {
+      await expect
+        .poll(() => pageA.evaluate(cameraEncoding), { timeout: 30000 })
+        .toMatchObject({ maxFramerate: 15, maxBitrate: 250_000 })
+      await expect.poll(() => pageA.evaluate(microphoneEncoding)).toMatchObject({ maxBitrate: 24_000 })
+      // The picture still arrives
+      const video = pageA.locator('.video-tile:not(:has-text("(you)")) video').first()
+      await expect.poll(() => video.evaluate((v) => v.readyState >= 2 && !v.paused), { timeout: 20000 }).toBe(true)
+    } finally {
+      await Promise.all(contexts.map((c) => c.close()))
+    }
+  })
+
+  test('turning the data saver on in the settings during the call lowers what is sent', async ({ browser }) => {
+    const { contexts, pageA } = await call(browser, '1080p')
+    try {
+      await expect
+        .poll(() => pageA.evaluate(() => window.__pcs.some((p) => p.connectionState === 'connected')), {
+          timeout: 30000,
+        })
+        .toBe(true)
+      expect((await pageA.evaluate(cameraEncoding))?.maxBitrate).toBeUndefined()
+
+      await chooseQuality(pageA, 'Saver')
+      await expect
+        .poll(() => pageA.evaluate(cameraEncoding), { timeout: 15000 })
+        .toMatchObject({ maxFramerate: 15, maxBitrate: 250_000 })
     } finally {
       await Promise.all(contexts.map((c) => c.close()))
     }
