@@ -54,7 +54,7 @@ class FakePC {
       stream,
       params: { encodings: [{}] },
       getParameters() {
-        return this.params
+        return structuredClone(this.params) // a copy, as browsers give: a refused change leaves the sender as it was
       },
       setParameters: vi.fn(async function (p) {
         this.params = p
@@ -150,9 +150,10 @@ afterEach(() => {
 const advance = (ms) => vi.advanceTimersByTimeAsync(ms)
 
 /** A peer whose first offer/answer exchange is done, with its connection connected. */
-async function establishedPeer({ quality = '1080p', videoSettings } = {}) {
+async function establishedPeer({ quality = '1080p', videoSettings, dataMode = 'normal' } = {}) {
   const peer = new WebRTCPeer('p', true, stream(track('audio'), track('video', videoSettings)), null, true, undefined, {
     quality,
+    dataMode,
   })
   const offers = []
   peer.addEventListener('offer', (e) => offers.push(e.detail.sdp))
@@ -543,6 +544,111 @@ describe('WebRTCPeer — what the camera sends', () => {
     await advance(0)
 
     expect(pcs[0].closed).toBe(false)
+  })
+})
+
+// ── Data saver ────────────────────────────────────────────────────────────────
+
+describe('WebRTCPeer — the saver data mode', () => {
+  const sender = (pc, kind, n = 0) => pc.senders.filter((s) => s.track.kind === kind)[n]
+  const saverCamera = { maxFramerate: 15, maxBitrate: 250_000, scaleResolutionDownBy: 3 }
+
+  it('limits the camera and the microphone of the connection', async () => {
+    const { pc } = await establishedPeer({ dataMode: 'saver' })
+    expect(sender(pc, 'video').params.encodings[0]).toEqual(saverCamera)
+    expect(sender(pc, 'audio').params.encodings[0]).toEqual({ maxBitrate: 24_000 })
+  })
+
+  it('overrides the "max" profile, whatever the route', async () => {
+    const { pc } = await establishedPeer({ quality: 'max', dataMode: 'saver' })
+    expect(sender(pc, 'video').params.encodings[0]).toEqual(saverCamera)
+    const calls = sender(pc, 'video').setParameters.mock.calls.length
+    pc.route = { local: 'relay', remote: 'host' }
+    await advance(QUALITY_POLL_MS * 3)
+    expect(sender(pc, 'video').setParameters.mock.calls.length).toBe(calls)
+  })
+
+  it('limits a screen shared during the call to a few frames per second', async () => {
+    const { peer, pc } = await establishedPeer({ dataMode: 'saver' })
+    await peer.addScreenStream(stream(track('video')))
+    await advance(0)
+    expect(sender(pc, 'video', 1).params.encodings[0]).toEqual({ maxBitrate: 600_000, maxFramerate: 5 })
+  })
+
+  it('switches on and off during the call, and back to the limits of the profile', async () => {
+    const { peer, pc } = await establishedPeer({ quality: 'max', videoSettings: { width: 1920, height: 1080 } })
+    expect(sender(pc, 'video').params.encodings[0].maxFramerate).toBe(60)
+
+    peer.setDataMode('saver')
+    await advance(0)
+    expect(sender(pc, 'video').params.encodings[0]).toEqual(saverCamera)
+    expect(sender(pc, 'audio').params.encodings[0]).toEqual({ maxBitrate: 24_000 })
+
+    peer.setDataMode('normal')
+    await advance(0)
+    expect(sender(pc, 'video').params.encodings[0].maxFramerate).toBe(60)
+    expect(sender(pc, 'audio').params.encodings[0]).toEqual({})
+  })
+
+  it('follows the data usage setting', async () => {
+    const { pc } = await establishedPeer()
+    localStorage.setItem('p2p-chat:data-usage', 'saver')
+    const { applyDataUsage } = await import('../../src/webrtc/dataUsage.js')
+    applyDataUsage()
+    await advance(0)
+    expect(sender(pc, 'video').params.encodings[0]).toEqual(saverCamera)
+    localStorage.removeItem('p2p-chat:data-usage')
+  })
+
+  it('works the camera limits out again for a camera turned on during the call', async () => {
+    const peer = new WebRTCPeer('p', true, stream(track('audio')), null, true, undefined, { dataMode: 'saver' })
+    await peer.init()
+    await peer.handleAnswer({ type: 'answer', sdp: 'a' })
+    pcs[0].setState('connected')
+    await advance(0)
+
+    await peer.addLocalTrack(track('video', { width: 1280, height: 720 }), stream())
+    await advance(0)
+    expect(sender(pcs[0], 'video').params.encodings[0].scaleResolutionDownBy).toBe(2)
+  })
+
+  it('tries again after the renegotiation when the browser refused the limits of a new screen', async () => {
+    const { peer, pc } = await establishedPeer({ dataMode: 'saver' })
+    const original = pc.addTrack.bind(pc)
+    pc.addTrack = (t, st) => {
+      const s = original(t, st)
+      s.setParameters.mockRejectedValueOnce(new Error('not negotiated yet'))
+      return s
+    }
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    await peer.addScreenStream(stream(track('video')))
+    await advance(0)
+    expect(sender(pc, 'video', 1).params.encodings[0]).toEqual({})
+
+    await peer.handleAnswer({ type: 'answer', sdp: 'b' })
+    await advance(0)
+    expect(sender(pc, 'video', 1).params.encodings[0]).toEqual({ maxBitrate: 600_000, maxFramerate: 5 })
+  })
+
+  it('stops telling the senders once the connection is closed, even half-way', async () => {
+    const { peer, pc } = await establishedPeer()
+    let release
+    sender(pc, 'video').setParameters.mockImplementationOnce(() => new Promise((r) => (release = r)))
+    peer.setDataMode('saver')
+    await advance(0)
+    peer.close()
+    release()
+    await advance(0)
+    expect(sender(pc, 'audio').setParameters).not.toHaveBeenCalled()
+
+    await peer.replaceVideoTrack(track('video'))
+    await advance(0)
+    expect(sender(pc, 'video').setParameters).toHaveBeenCalledTimes(1)
+  })
+
+  it('says in the stats which mode it sends with', async () => {
+    const { peer } = await establishedPeer({ dataMode: 'saver' })
+    expect((await peer.getConnectionStats()).dataMode).toBe('saver')
   })
 })
 

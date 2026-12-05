@@ -354,6 +354,35 @@ describe('WebRTCPeer — screen share', () => {
       expect(stats).toMatchObject({ localType: 'host', remoteType: 'srflx', relayed: false, relayProtocol: null })
     })
 
+    it('names the video codecs in use each way, once each, and none for audio only', async () => {
+      const peer = new WebRTCPeer('p', true, stream(track('audio')))
+      await peer.init()
+      const entries = [
+        {
+          type: 'candidate-pair',
+          id: 'p',
+          nominated: true,
+          state: 'succeeded',
+          localCandidateId: 'l',
+          remoteCandidateId: 'r',
+        },
+        { type: 'local-candidate', id: 'l', candidateType: 'host' },
+        { type: 'remote-candidate', id: 'r', candidateType: 'host' },
+        { type: 'codec', id: 'c1', mimeType: 'video/VP8' },
+        { type: 'codec', id: 'c2', mimeType: 'video/AV1' },
+        { type: 'codec', id: 'c3', mimeType: 'audio/opus' },
+        { type: 'outbound-rtp', id: 'o1', kind: 'video', codecId: 'c1' }, // camera
+        { type: 'outbound-rtp', id: 'o2', kind: 'video', codecId: 'c1' }, // screen
+        { type: 'outbound-rtp', id: 'o3', kind: 'audio', codecId: 'c3' },
+        { type: 'inbound-rtp', id: 'i1', mediaType: 'video', codecId: 'c2' },
+      ]
+      pcs[0].getStats = async () => new Map(entries.map((e) => [e.id, e]))
+      expect(await peer.getConnectionStats()).toMatchObject({ videoCodecSent: 'VP8', videoCodecReceived: 'AV1' })
+
+      pcs[0].getStats = async () => new Map(entries.filter((e) => e.type !== 'inbound-rtp').map((e) => [e.id, e]))
+      expect((await peer.getConnectionStats()).videoCodecReceived).toBeNull()
+    })
+
     it('flags a connection relayed through our TURN allocation, with its protocol', async () => {
       const stats = await statsFor({ candidateType: 'relay', relayProtocol: 'udp' }, { candidateType: 'host' })
       expect(stats).toMatchObject({ relayed: true, relayProtocol: 'udp' })

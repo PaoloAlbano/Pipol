@@ -39,6 +39,16 @@ Everybody in a call connects to everybody else (a full mesh): there is no media 
 
 Max encodes the video once per direct connection, so it needs a powerful device when several people are in the call.
 
+**Data usage** (Settings → Data usage in calls, it can be changed during a call):
+
+| Setting | What is sent |
+|---------|--------------|
+| Auto (default) | Saver when the browser reports that you want to save data or that the network is slow (2G/3G), Normal otherwise. Only some browsers report it (Chrome on Android); elsewhere Auto is Normal |
+| Saver | Whatever the video quality: the camera at about 360p, 15 fps and 250 kbps, the voice at 24 kbps, a shared screen at 5 fps and 600 kbps. About a tenth of what a browser sends by default, per person in the call |
+| Normal | What the video quality allows |
+
+A shared screen always asks the browser to keep text sharp rather than motion smooth.
+
 **Starting a call.** *Start call* (and *Join*, when somebody else started one) first asks what to start with: the microphone and the camera, each on or off, remembered for the next time. What is left off is not asked of the browser, so a call with the camera off is an audio call, and the others see your avatar. During the call, the camera and microphone buttons turn on what you left off.
 
 **Raise hand and reactions.** The hand button puts a ✋ on your tile for everybody until you lower it (or leave the call); the reaction button sends a 👍 👏 ❤️ 😂 😮 or 🎉 that rises on your tile for a few seconds.
@@ -64,7 +74,7 @@ They work in the Picture-in-Picture window too. The buttons show their key when 
 
 **Picture-in-Picture.** The button in the call bar opens a small window with the whole call and the mute, camera and end-call buttons. It opens by itself when you switch to another tab. Browsers without Document Picture-in-Picture show only one video in a standard Picture-in-Picture window.
 
-**Where the video passes.** Turn on *Show network stats overlay* in Settings to see, on each tile, whether the video goes `direct · same network`, `direct · internet` or `via TURN`.
+**Where the video passes.** Turn on *Show network stats overlay* in Settings to see, on each tile, whether the video goes `direct · same network`, `direct · internet` or `via TURN`, the data sent and received per second, the video codec in use (`VP8`, or `↑VP8 ↓AV1` when the two ways differ) and *data saver* when you send in the saver mode.
 
 ### Browser requirements
 
