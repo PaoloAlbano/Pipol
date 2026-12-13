@@ -474,12 +474,24 @@ describe('WebRTCPeer — what the camera sends', () => {
     expect(camera(pc).setParameters.mock.calls.length).toBe(calls)
   })
 
-  it('does not limit the screen share', async () => {
-    const { peer, pc } = await establishedPeer({ quality: 'max' })
+  it('serves a shared screen first and makes the camera give way, then lets the camera back', async () => {
+    const { peer, pc } = await establishedPeer({ quality: 'max', videoSettings: { width: 1920, height: 1080 } })
+    expect(camera(pc).params.encodings[0].maxFramerate).toBe(60)
+
     await peer.addScreenStream(stream(track('video')))
     await advance(QUALITY_POLL_MS * 2)
-    const screen = pc.senders[2]
-    expect(screen.setParameters).not.toHaveBeenCalled()
+    expect(pc.senders[2].params.encodings[0]).toEqual({ priority: 'high', networkPriority: 'high' })
+    expect(camera(pc).params.encodings[0]).toEqual({
+      maxBitrate: 400_000,
+      scaleResolutionDownBy: 3,
+      priority: 'low',
+      networkPriority: 'low',
+    })
+
+    await peer.removeScreenStream()
+    await advance(0)
+    expect(camera(pc).params.encodings[0]).toMatchObject({ maxFramerate: 60, scaleResolutionDownBy: 1 })
+    expect(camera(pc).params.encodings[0].priority).toBeUndefined()
   })
 
   it('changes with the profile during the call', async () => {
@@ -572,7 +584,7 @@ describe('WebRTCPeer — the saver data mode', () => {
     const { peer, pc } = await establishedPeer({ dataMode: 'saver' })
     await peer.addScreenStream(stream(track('video')))
     await advance(0)
-    expect(sender(pc, 'video', 1).params.encodings[0]).toEqual({ maxBitrate: 600_000, maxFramerate: 5 })
+    expect(sender(pc, 'video', 1).params.encodings[0]).toMatchObject({ maxBitrate: 1_200_000, maxFramerate: 5 })
   })
 
   it('switches on and off during the call, and back to the limits of the profile', async () => {
@@ -627,7 +639,7 @@ describe('WebRTCPeer — the saver data mode', () => {
 
     await peer.handleAnswer({ type: 'answer', sdp: 'b' })
     await advance(0)
-    expect(sender(pc, 'video', 1).params.encodings[0]).toEqual({ maxBitrate: 600_000, maxFramerate: 5 })
+    expect(sender(pc, 'video', 1).params.encodings[0]).toMatchObject({ maxBitrate: 1_200_000, maxFramerate: 5 })
   })
 
   it('stops telling the senders once the connection is closed, even half-way', async () => {

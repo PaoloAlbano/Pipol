@@ -282,7 +282,8 @@
 .video-stats-rtt,
 .video-stats-bytes,
 .video-stats-codec,
-.video-stats-saver {
+.video-stats-saver,
+.video-stats-video {
   font-size: 10px;
   font-family: 'SF Mono', 'Fira Mono', monospace;
   color: #e0e0e0;
@@ -305,6 +306,15 @@
 }
 .video-stats-codec {
   color: #c9b6ff;
+}
+.video-stats-video {
+  color: #fff;
+}
+/* A thumbnail: only the figures of its picture */
+.video-stats-badge--compact {
+  top: 4px;
+  left: 4px;
+  padding: 2px 5px;
 }
 .video-stats-saver {
   color: #ffb454;

@@ -14,10 +14,14 @@ describe('dataMode', () => {
     expect(dataMode('normal', { saveData: true })).toBe('normal')
   })
 
-  it('in Auto, saves data when the browser asks to or the network is slow', () => {
+  it('in Auto, saves data when the browser asks to or the network is very slow', () => {
     expect(dataMode('auto', { saveData: true })).toBe('saver')
-    for (const effectiveType of ['slow-2g', '2g', '3g']) expect(dataMode('auto', { effectiveType })).toBe('saver')
+    for (const effectiveType of ['slow-2g', '2g']) expect(dataMode('auto', { effectiveType })).toBe('saver')
     expect(dataMode('auto', { effectiveType: '4g' })).toBe('normal')
+  })
+
+  it('in Auto, does not save data on a "3g" network (what Chrome reports on a desktop with a high round trip)', () => {
+    expect(dataMode('auto', { effectiveType: '3g' })).toBe('normal')
   })
 
   it('in Auto, is normal where the browser does not tell', () => {

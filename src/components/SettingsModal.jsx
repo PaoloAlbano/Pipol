@@ -42,7 +42,7 @@ const QUALITIES = [
 ]
 
 const DATA_USAGES = [
-  { value: 'auto', label: 'Auto', desc: 'Saver on slow or metered networks' },
+  { value: 'auto', label: 'Auto', desc: 'Saver with data saver on or on 2G' },
   { value: 'saver', label: 'Saver', desc: 'About a tenth of the data' },
   { value: 'normal', label: 'Normal', desc: 'As the video quality allows' },
 ]
@@ -277,11 +277,11 @@ export default function SettingsModal({
             <p className="settings-hint">
               {dataUsage === 'normal'
                 ? 'Calls send what the video quality allows.'
-                : 'Saver sends a small picture at 15 fps, voice at 24 kbps and a shared screen at 5 fps, whatever the video quality.'}
+                : 'Saver sends a small picture at 15 fps, voice at 24 kbps and a shared screen at 5 fps (text stays sharp), whatever the video quality.'}
               {dataUsage === 'auto' &&
                 (dataMode('auto') === 'saver'
                   ? ' Your browser reports a slow or metered network: saver is on now.'
-                  : ' Saver turns on when your browser reports a slow or metered network (most browsers do not tell).')}
+                  : ' Saver turns on when your browser reports a data saver or a very slow network (only Chromium browsers tell).')}
             </p>
           </div>
 

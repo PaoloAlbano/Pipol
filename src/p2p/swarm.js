@@ -239,6 +239,10 @@ export class RoomSwarm extends EventTarget {
   }
 
   _handleSignal(msg) {
+    // We are never one of our own peers, whatever a relay says (an older relay announces a peer that reconnects to
+    // itself, and the participants list would show us twice)
+    const other = msg.type === 'peer-joined' || msg.type === 'peer-left' ? msg.peerId : msg.from
+    if (other && other === this._localPeerId) return
     switch (msg.type) {
       case 'peer-joined':
         // Only the lexicographically smaller peer ID initiates to avoid offer glare

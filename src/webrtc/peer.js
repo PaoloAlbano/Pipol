@@ -559,7 +559,8 @@ export class WebRTCPeer extends EventTarget {
     }
 
     const limitsOf = {
-      video: (track) => sendLimits(this._quality, route, track.getSettings?.() ?? {}, this._dataMode),
+      video: (track) =>
+        sendLimits(this._quality, route, track.getSettings?.() ?? {}, this._dataMode, Boolean(this._senders.screen)),
       audio: () => audioSendLimits(this._dataMode),
       screen: () => screenSendLimits(this._dataMode),
     }
@@ -574,9 +575,9 @@ export class WebRTCPeer extends EventTarget {
     }
   }
 
-  /** Only the "max" profile depends on the route (and the saver mode overrides it). */
+  /** Only the "max" profile depends on the route (and the saver mode, or sharing a screen, overrides it). */
   _watchesRoute() {
-    return this._quality === MAX_PROFILE && this._dataMode !== SAVER
+    return this._quality === MAX_PROFILE && this._dataMode !== SAVER && !this._senders.screen
   }
 
   /** The route can change during a call, so with the "max" profile it is looked at now and then. */
@@ -684,6 +685,7 @@ export class WebRTCPeer extends EventTarget {
     this._senders.screen = this._pc.addTrack(track, stream)
     this._applied.screen = NO_LIMITS
     this._syncQuality().catch(() => {})
+    this._managePolling() // the route does not matter while sharing
     this._needsNegotiation = true
     await this._flushRenegotiation()
   }
@@ -700,6 +702,8 @@ export class WebRTCPeer extends EventTarget {
       console.warn('[webrtc] removeTrack error', err)
       return
     }
+    this._syncQuality().catch(() => {}) // the camera has the connection to itself again
+    this._managePolling()
     this._needsNegotiation = true
     await this._flushRenegotiation()
   }
@@ -763,7 +767,9 @@ export class WebRTCPeer extends EventTarget {
    * `relayed` is true when the media goes through a TURN server (either side's candidate is a relay).
    * `videoCodecSent` / `videoCodecReceived`: the video codecs in use each way (e.g. "VP8", "AV1"), null when none.
    * `dataMode`: what this side sends with, 'normal' or 'saver'.
-   * @returns {Promise<{ localType, remoteType, relayed, relayProtocol, localAddress, remoteAddress, rtt, bytesSent, bytesReceived, videoCodecSent, videoCodecReceived, dataMode } | null>}
+   * `videoIn`: each video received (camera, screen), by the id of its track: codec, size, frame rate and the bytes
+   *   received so far, so a tile can show the figures of its own picture.
+   * @returns {Promise<{ localType, remoteType, relayed, relayProtocol, localAddress, remoteAddress, rtt, bytesSent, bytesReceived, videoCodecSent, videoCodecReceived, dataMode, videoIn } | null>}
    */
   async getConnectionStats() {
     if (!this._pc) return null
@@ -786,10 +792,20 @@ export class WebRTCPeer extends EventTarget {
       if ((s.type === 'outbound-rtp' || s.type === 'inbound-rtp') && (s.kind ?? s.mediaType) === 'video') rtp.push(s)
     }
     // "video/VP8" → "VP8"; a camera and a screen with the same codec are named once
+    const codecName = (s) => codecs[s.codecId]?.mimeType?.split('/')[1] ?? null
     const videoCodecs = (type) =>
-      [...new Set(rtp.filter((s) => s.type === type).map((s) => codecs[s.codecId]?.mimeType?.split('/')[1]))]
-        .filter(Boolean)
-        .join(' + ') || null
+      [...new Set(rtp.filter((s) => s.type === type).map(codecName))].filter(Boolean).join(' + ') || null
+    const videoIn = {}
+    for (const s of rtp) {
+      if (s.type !== 'inbound-rtp' || !s.trackIdentifier) continue
+      videoIn[s.trackIdentifier] = {
+        codec: codecName(s),
+        width: s.frameWidth ?? null,
+        height: s.frameHeight ?? null,
+        fps: s.framesPerSecond != null ? Math.round(s.framesPerSecond) : null,
+        bytes: s.bytesReceived ?? 0,
+      }
+    }
 
     const latest = (test) => pairs.filter(test).at(-1)
     const activePair =
@@ -816,6 +832,7 @@ export class WebRTCPeer extends EventTarget {
       videoCodecSent: videoCodecs('outbound-rtp'),
       videoCodecReceived: videoCodecs('inbound-rtp'),
       dataMode: this._dataMode,
+      videoIn,
     }
   }
 }

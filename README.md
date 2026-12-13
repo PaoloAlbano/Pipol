@@ -43,11 +43,11 @@ Max encodes the video once per direct connection, so it needs a powerful device 
 
 | Setting | What is sent |
 |---------|--------------|
-| Auto (default) | Saver when the browser reports that you want to save data or that the network is slow (2G/3G), Normal otherwise. Only some browsers report it (Chrome on Android); elsewhere Auto is Normal |
-| Saver | Whatever the video quality: the camera at about 360p, 15 fps and 250 kbps, the voice at 24 kbps, a shared screen at 5 fps and 600 kbps. About a tenth of what a browser sends by default, per person in the call |
+| Auto (default) | Saver when the browser reports that you want to save data (the system's data saver) or a very slow network (2G), Normal otherwise. Chromium browsers report it; elsewhere Auto is Normal |
+| Saver | Whatever the video quality: the camera at about 360p, 15 fps and 250 kbps, the voice at 24 kbps, a shared screen at 5 fps and 1.2 Mbps (enough for text to stay sharp). About a tenth of what a browser sends by default, per person in the call |
 | Normal | What the video quality allows |
 
-A shared screen always asks the browser to keep text sharp rather than motion smooth.
+While you share a screen, it comes first: the browser keeps its text sharp rather than its motion smooth, and your camera, which the others see as a thumbnail next to it, goes down to about 360p and 400 kbps so the screen gets the bandwidth.
 
 **Starting a call.** *Start call* (and *Join*, when somebody else started one) first asks what to start with: the microphone and the camera, each on or off, remembered for the next time. What is left off is not asked of the browser, so a call with the camera off is an audio call, and the others see your avatar. During the call, the camera and microphone buttons turn on what you left off.
 
@@ -74,7 +74,7 @@ They work in the Picture-in-Picture window too. The buttons show their key when 
 
 **Picture-in-Picture.** The button in the call bar opens a small window with the whole call and the mute, camera and end-call buttons. It opens by itself when you switch to another tab. Browsers without Document Picture-in-Picture show only one video in a standard Picture-in-Picture window.
 
-**Where the video passes.** Turn on *Show network stats overlay* in Settings to see, on each tile, whether the video goes `direct · same network`, `direct · internet` or `via TURN`, the data sent and received per second, the video codec in use (`VP8`, or `↑VP8 ↓AV1` when the two ways differ) and *data saver* when you send in the saver mode.
+**Where the video passes.** Turn on *Show network stats overlay* in Settings to see, on each tile, whether the video goes `direct · same network`, `direct · internet` or `via TURN`, the data sent and received per second, the video codec in use (`VP8`, or `↑VP8 ↓AV1` when the two ways differ) and *data saver* when you send in the saver mode. Each picture, the camera and a shared screen alike, also shows its own size, frame rate and data per second (`1920×1080 · 5 fps · 150KB/s`); a thumbnail shows only that.
 
 ### Browser requirements
 

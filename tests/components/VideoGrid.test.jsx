@@ -625,38 +625,65 @@ describe('VideoGrid — stats overlay: connection route', () => {
 })
 
 describe('VideoGrid — stats overlay with a screen share', () => {
-  const peerStats = { 'peer-1': { rtt: 20, localType: 'host', remoteType: 'srflx', relayed: false } }
+  const withTrack = (id) => ({ id: `stream-${id}`, getVideoTracks: () => [{ id }] })
+  const peerStats = {
+    'peer-1': {
+      rtt: 20,
+      localType: 'host',
+      remoteType: 'srflx',
+      relayed: false,
+      videoIn: {
+        cam: { codec: 'VP8', width: 640, height: 360, fps: 15, bytesPerSec: 40_000 },
+        scr: { codec: 'VP9', width: 1920, height: 1080, fps: 5, bytesPerSec: 150_000 },
+      },
+    },
+  }
   const withScreen = (overrides = {}) =>
     setup({
       peers: [{ id: 'peer-1', username: 'alice' }],
-      remoteStreams: { 'peer-1': makeFakeStream() },
-      remoteScreens: { 'peer-1': makeFakeStream() },
+      remoteStreams: { 'peer-1': withTrack('cam') },
+      remoteScreens: { 'peer-1': withTrack('scr') },
       showStats: true,
       peerStats,
-      layout: 'spotlight',
-      spotlightKey: 'peer-1:screen',
+      layout: 'grid',
       ...overrides,
     })
-  const tileWithStats = () =>
-    [...document.querySelectorAll('.video-tile')].filter((t) => t.querySelector('.video-stats-badge'))
+  const tileOf = (text) => [...document.querySelectorAll('.video-tile')].find((t) => t.textContent.includes(text))
+  const figures = (tile) => tile.querySelector('.video-stats-video')?.textContent
 
-  it('shows the connection details on the screen when it is the big tile, once', () => {
+  it('shows on the camera and on the screen the figures of each picture', () => {
     withScreen()
-    const tiles = tileWithStats()
-    expect(tiles).toHaveLength(1)
-    expect(tiles[0].textContent).toContain('(screen)')
+    const camera = [...document.querySelectorAll('.video-tile')].find(
+      (t) => t.textContent.includes('alice') && !t.textContent.includes('(screen)')
+    )
+    expect(figures(tileOf('alice (screen)'))).toBe('1920×1080 · 5 fps · 146KB/s')
+    expect(figures(camera)).toBe('640×360 · 15 fps · 39KB/s')
   })
 
-  it('shows them on the camera when that is the big tile', () => {
-    withScreen({ spotlightKey: 'peer-1' })
-    const tiles = tileWithStats()
-    expect(tiles).toHaveLength(1)
-    expect(tiles[0].textContent).not.toContain('(screen)')
+  it('shows the codec of each picture', () => {
+    withScreen()
+    expect(tileOf('alice (screen)').querySelector('.video-stats-codec').textContent).toBe('↓VP9')
   })
 
-  it('shows them once in the grid, where the tiles are of the same size', () => {
-    withScreen({ layout: 'grid' })
-    expect(tileWithStats()).toHaveLength(1)
+  it('shows only the figures of its picture on a thumbnail', () => {
+    withScreen({ layout: 'spotlight', spotlightKey: 'peer-1:screen' })
+    const thumbnail = document.querySelector('.video-tile--strip .video-stats-badge--compact')
+    expect(thumbnail.textContent).toBe('640×360 · 15 fps · 39KB/s')
+    expect(document.querySelector('.video-tile--main .video-stats-route')).not.toBeNull()
+  })
+
+  it('shows only the figures known so far for a picture that has just started', () => {
+    withScreen({
+      peerStats: { 'peer-1': { ...peerStats['peer-1'], videoIn: { scr: { width: null, fps: null, bytesPerSec: 0 } } } },
+    })
+    expect(figures(tileOf('alice (screen)'))).toBe('0B/s')
+  })
+
+  it('shows the connection without picture figures when the browser does not tell which video is which', () => {
+    withScreen({ remoteScreens: { 'peer-1': withTrack('unknown') } })
+    const screenTile = tileOf('alice (screen)')
+    expect(screenTile.querySelector('.video-stats-route')).not.toBeNull()
+    expect(screenTile.querySelector('.video-stats-video')).toBeNull()
   })
 })
 

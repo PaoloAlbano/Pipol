@@ -19,8 +19,21 @@ export const MAX_PROFILE = 'max'
 export const SAVER_VIDEO = { maxBitrate: 250_000, maxFramerate: 15, shortSide: 360 }
 /** Opus is still clear for speech at this bitrate (browsers send about 32–40 kbps). */
 export const SAVER_AUDIO = { maxBitrate: 24_000 }
-/** A shared screen in the saver mode: text stays sharp (the track asks for detail), movement is jerky. */
-export const SAVER_SCREEN = { maxBitrate: 600_000, maxFramerate: 5 }
+/**
+ * A shared screen in the saver mode: few frames, but enough bitrate for text to stay sharp (a full-screen 1080p
+ * picture with text needs about 1 Mbps to arrive crisp; less and it arrives blurred). Movement is jerky.
+ */
+export const SAVER_SCREEN = { maxBitrate: 1_200_000, maxFramerate: 5 }
+/**
+ * The camera of somebody sharing a screen: the others see it as a thumbnail next to the screen, and the two share the
+ * bandwidth of the connection, so the camera gives way.
+ */
+export const CAMERA_WHILE_SHARING = { maxBitrate: 400_000, shortSide: 360 }
+
+// Which of the two the browser serves first when the connection cannot carry both (RTCRtpEncodingParameters.priority
+// shares the bitrate, networkPriority marks the packets)
+const FIRST = { priority: 'high', networkPriority: 'high' }
+const LAST = { priority: 'low', networkPriority: 'low' }
 
 /** Frame rate of a direct connection with the "max" profile. */
 export const DIRECT_FPS = 60
@@ -41,17 +54,18 @@ const DIRECT_BITRATE_BY_HEIGHT = [
  * @param {'direct'|'relayed'|'unknown'} route  How the media reaches the other side (unknown until measured)
  * @param {{ width?: number, height?: number }} [captured]  Size of the picture the camera delivers
  * @param {string} [mode]  'normal' | 'saver' (see dataUsage.js)
- * @returns {{ maxFramerate: number, maxBitrate?: number, scaleResolutionDownBy: number } | null}
+ * @param {boolean} [sharing]  A screen is being shared on the same connection
+ * @returns {{ maxFramerate?: number, maxBitrate?: number, scaleResolutionDownBy: number } | null}
  *   The limits of the video encoding, or null for no limits (the browser's own).
  */
-export function sendLimits(profile, route, captured = {}, mode = 'normal') {
+export function sendLimits(profile, route, captured = {}, mode = 'normal', sharing = false) {
   if (mode === SAVER) {
-    // The short side, so that a phone held upright is scaled like one held sideways
-    const shortSide = Math.min(Number(captured.width) || Infinity, Number(captured.height) || Infinity)
-    const { maxBitrate, maxFramerate } = SAVER_VIDEO
-    const scale =
-      Number.isFinite(shortSide) && shortSide > SAVER_VIDEO.shortSide ? shortSide / SAVER_VIDEO.shortSide : 1
-    return { maxFramerate, maxBitrate, scaleResolutionDownBy: scale }
+    const { maxBitrate, maxFramerate, shortSide } = SAVER_VIDEO
+    return { maxFramerate, maxBitrate, scaleResolutionDownBy: scaleTo(captured, shortSide), ...(sharing ? LAST : {}) }
+  }
+  if (sharing) {
+    const { maxBitrate, shortSide } = CAMERA_WHILE_SHARING
+    return { maxBitrate, scaleResolutionDownBy: scaleTo(captured, shortSide), ...LAST }
   }
   if (profile !== MAX_PROFILE) return null
 
@@ -68,14 +82,21 @@ export function sendLimits(profile, route, captured = {}, mode = 'normal') {
   }
 }
 
+/** How much to scale a picture down so its short side is `shortSide` (a phone held upright is scaled like one held
+ * sideways); 1 for a smaller picture or one of unknown size. */
+function scaleTo(captured, shortSide) {
+  const side = Math.min(Number(captured.width) || Infinity, Number(captured.height) || Infinity)
+  return Number.isFinite(side) && side > shortSide ? side / shortSide : 1
+}
+
 /** Limits of the microphone sender for a data mode, or null for the browser's own. */
 export function audioSendLimits(mode) {
   return mode === SAVER ? { ...SAVER_AUDIO } : null
 }
 
-/** Limits of the screen-share sender for a data mode, or null for the browser's own. */
+/** Limits of the screen-share sender for a data mode: it always comes first, ahead of the camera. */
 export function screenSendLimits(mode) {
-  return mode === SAVER ? { ...SAVER_SCREEN } : null
+  return mode === SAVER ? { ...SAVER_SCREEN, ...FIRST } : { ...FIRST }
 }
 
 /**
@@ -89,7 +110,7 @@ export async function applySendLimits(sender, limits) {
     const params = sender.getParameters()
     if (!params.encodings?.length) params.encodings = [{}]
     const [encoding] = params.encodings
-    for (const key of ['maxFramerate', 'maxBitrate', 'scaleResolutionDownBy']) {
+    for (const key of ['maxFramerate', 'maxBitrate', 'scaleResolutionDownBy', 'priority', 'networkPriority']) {
       if (limits?.[key] != null) encoding[key] = limits[key]
       else delete encoding[key]
     }

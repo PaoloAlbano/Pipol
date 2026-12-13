@@ -208,4 +208,18 @@ describe('RoomSwarm — a WebRTC link that ends is not a peer that leaves', () =
     expect(swarm.peers.get(ALICE).pc).toBe(newPc)
     expect(left).toEqual([])
   })
+
+  it('never becomes its own peer when the relay announces it (it comes back while its old connection is open)', async () => {
+    const { swarm, sent } = makeSwarm()
+    swarm._handleSignal({ type: 'peer-joined', peerId: ME })
+    // What a relay does with a HELLO addressed to the peer that sent it: gives it back
+    for (const frame of sent().filter((f) => f.type === 'relay-data-to' && f.to === ME)) {
+      swarm._handleSignal({ type: 'relay-data', from: ME, data: frame.data })
+    }
+    await Promise.resolve()
+
+    expect(sent().filter((f) => f.to === ME)).toHaveLength(0)
+    expect(swarm.getPeers().map((p) => p.id)).not.toContain(ME)
+    expect(peerConnections).toHaveLength(0)
+  })
 })

@@ -25,6 +25,7 @@ const LOCAL_KEY = '__local__'
 const MORE_KEY = '__more__'
 // Thumbnails narrower than this are too small to carry the connection statistics
 const STATS_MIN_WIDTH = 200
+const STATS_COMPACT_WIDTH = 110
 
 export default function VideoGrid({
   localStream,
@@ -156,16 +157,14 @@ export default function VideoGrid({
     if (!isSpotlight) onLayoutChange('spotlight')
   }
 
-  // The connection is one per person, whether they show a camera, a screen or both: the details go on the widest of
-  // their tiles (so on the screen when it is the big one), not on each
-  const widest = {}
-  placed.forEach(({ key, tile, rect }) => {
-    if (tile.peerId && rect.width > (widest[tile.peerId]?.width ?? 0)) widest[tile.peerId] = { key, width: rect.width }
-  })
-
+  // Every tile of somebody else shows the figures of its own picture (a camera and a screen are two videos on the same
+  // connection); a tile wide enough also shows the connection. A thumbnail too narrow even for that shows nothing.
   function statsOf(tile, rect) {
-    if (!showStats || tile.local || rect.width < STATS_MIN_WIDTH || widest[tile.peerId]?.key !== tile.key) return null
-    return peerStats?.[tile.peerId] ?? null
+    if (!showStats || tile.local || rect.width < STATS_COMPACT_WIDTH) return null
+    const connection = peerStats?.[tile.peerId]
+    if (!connection) return null
+    const trackId = tile.stream?.getVideoTracks?.()[0]?.id
+    return { ...connection, video: connection.videoIn?.[trackId] ?? null, compact: rect.width < STATS_MIN_WIDTH }
   }
 
   // ── Layout toggle ──────────────────────────────────────────────────────────
@@ -253,6 +252,17 @@ function routeHelp(stats) {
   if (stats.relayed) return 'The media passes through a TURN relay server, which cannot read it (it is encrypted).'
   if (stats.localType === 'host' && stats.remoteType === 'host') return 'Peer to peer, inside the same local network.'
   return 'Peer to peer over the internet, no server in between.'
+}
+
+/** "1920×1080 · 5 fps · 180KB/s", with the parts that are known. */
+function videoLabel(video) {
+  return [
+    video.width && video.height ? `${video.width}×${video.height}` : null,
+    video.fps != null ? `${video.fps} fps` : null,
+    video.bytesPerSec != null ? `${formatBytes(video.bytesPerSec)}/s` : null,
+  ]
+    .filter(Boolean)
+    .join(' · ')
 }
 
 /** "VP8" when both ways use the same codec, else "↑VP8 ↓AV1". */
@@ -381,28 +391,40 @@ function VideoTile({
       )}
       <ConnectionStatus status={status} />
       {stats && (
-        <div className="video-stats-badge">
-          <span
-            className={`video-stats-route${stats.relayed ? ' video-stats-route--relay' : ''}`}
-            title={routeHelp(stats)}
-          >
-            {routeLabel(stats)}
-          </span>
-          <span className="video-stats-path">
-            {stats.localType} ↔ {stats.remoteType}
-          </span>
-          {stats.rtt != null && <span className="video-stats-rtt">{stats.rtt}ms</span>}
-          {(stats.bytesSentPerSec != null || stats.bytesReceivedPerSec != null) && (
-            <span className="video-stats-bytes">
-              ↑{formatBytes(stats.bytesSentPerSec)}/s ↓{formatBytes(stats.bytesReceivedPerSec)}/s
+        <div className={`video-stats-badge${stats.compact ? ' video-stats-badge--compact' : ''}`}>
+          {!stats.compact && (
+            <>
+              <span
+                className={`video-stats-route${stats.relayed ? ' video-stats-route--relay' : ''}`}
+                title={routeHelp(stats)}
+              >
+                {routeLabel(stats)}
+              </span>
+              <span className="video-stats-path">
+                {stats.localType} ↔ {stats.remoteType}
+              </span>
+              {stats.rtt != null && <span className="video-stats-rtt">{stats.rtt}ms</span>}
+              {(stats.bytesSentPerSec != null || stats.bytesReceivedPerSec != null) && (
+                <span className="video-stats-bytes" title="All the data of the connection, sent ↑ and received ↓">
+                  ↑{formatBytes(stats.bytesSentPerSec)}/s ↓{formatBytes(stats.bytesReceivedPerSec)}/s
+                </span>
+              )}
+            </>
+          )}
+          {stats.video && (
+            <span className="video-stats-video" title="This picture as it arrives: size, frames per second, data">
+              {videoLabel(stats.video)}
             </span>
           )}
-          {(stats.videoCodecSent || stats.videoCodecReceived) && (
+          {!stats.compact && (stats.videoCodecSent || stats.video?.codec || stats.videoCodecReceived) && (
             <span className="video-stats-codec" title="Video codec sent ↑ and received ↓">
-              {codecLabel(stats)}
+              {codecLabel({
+                videoCodecSent: stats.videoCodecSent,
+                videoCodecReceived: stats.video?.codec ?? stats.videoCodecReceived,
+              })}
             </span>
           )}
-          {stats.dataMode === 'saver' && (
+          {!stats.compact && stats.dataMode === 'saver' && (
             <span className="video-stats-saver" title="You send little data to everyone (Settings → Data usage)">
               data saver
             </span>

@@ -739,14 +739,21 @@ export default function Room({
         if (!s) continue
         const prev = prevStatsRef.current[peerId]
         const dt = prev ? (now - prev.ts) / 1000 : null
+        const perSec = (bytes, before) => (dt && dt > 0 && before != null ? Math.round((bytes - before) / dt) : null)
+        const videoIn = {}
+        for (const [trackId, v] of Object.entries(s.videoIn ?? {})) {
+          videoIn[trackId] = { ...v, bytesPerSec: perSec(v.bytes, prev?.videoIn?.[trackId]) }
+        }
         next[peerId] = {
           ...s,
-          bytesSentPerSec: dt && dt > 0 ? Math.round((s.bytesSent - prev.bytesSent) / dt) : null,
-          bytesReceivedPerSec: dt && dt > 0 ? Math.round((s.bytesReceived - prev.bytesReceived) / dt) : null,
+          videoIn,
+          bytesSentPerSec: perSec(s.bytesSent, prev?.bytesSent),
+          bytesReceivedPerSec: perSec(s.bytesReceived, prev?.bytesReceived),
         }
         prevStatsRef.current[peerId] = {
           bytesSent: s.bytesSent,
           bytesReceived: s.bytesReceived,
+          videoIn: Object.fromEntries(Object.entries(s.videoIn ?? {}).map(([id, v]) => [id, v.bytes])),
           ts: now,
         }
       }

@@ -124,10 +124,51 @@ describe('the saver data mode', () => {
     expect(sendLimits('480p', 'unknown', {}, 'saver').scaleResolutionDownBy).toBe(1)
   })
 
-  it('lowers the audio bitrate and the frame rate of a shared screen, only in the saver mode', () => {
+  it('lowers the audio bitrate, only in the saver mode', () => {
     expect(audioSendLimits('saver')).toEqual({ maxBitrate: 24_000 })
-    expect(screenSendLimits('saver')).toEqual({ maxBitrate: 600_000, maxFramerate: 5 })
     expect(audioSendLimits('normal')).toBeNull()
-    expect(screenSendLimits('normal')).toBeNull()
+  })
+
+  it('sends a shared screen at a few frames per second, with enough bitrate for text', () => {
+    expect(screenSendLimits('saver')).toMatchObject({ maxBitrate: 1_200_000, maxFramerate: 5 })
+  })
+})
+
+describe('sharing a screen', () => {
+  it('serves the screen first, in every data mode, without limiting it otherwise', () => {
+    expect(screenSendLimits('normal')).toEqual({ priority: 'high', networkPriority: 'high' })
+    expect(screenSendLimits('saver')).toMatchObject({ priority: 'high', networkPriority: 'high' })
+  })
+
+  it('makes the camera of whoever shares give way: a thumbnail at 400 kbps, served last', () => {
+    for (const profile of ['1080p', MAX_PROFILE]) {
+      expect(sendLimits(profile, 'direct', { width: 1920, height: 1080 }, 'normal', true)).toEqual({
+        maxBitrate: 400_000,
+        scaleResolutionDownBy: 3,
+        priority: 'low',
+        networkPriority: 'low',
+      })
+    }
+  })
+
+  it('keeps the saver limits of the camera, served last', () => {
+    expect(sendLimits('720p', 'unknown', { width: 1280, height: 720 }, 'saver', true)).toEqual({
+      maxFramerate: 15,
+      maxBitrate: 250_000,
+      scaleResolutionDownBy: 2,
+      priority: 'low',
+      networkPriority: 'low',
+    })
+  })
+})
+
+describe('applySendLimits — priority', () => {
+  it('sets the priority and clears it again', async () => {
+    let params = { encodings: [{}] }
+    const sender = { getParameters: () => structuredClone(params), setParameters: async (p) => (params = p) }
+    await applySendLimits(sender, { priority: 'high', networkPriority: 'high' })
+    expect(params.encodings[0]).toEqual({ priority: 'high', networkPriority: 'high' })
+    await applySendLimits(sender, null)
+    expect(params.encodings[0]).toEqual({})
   })
 })

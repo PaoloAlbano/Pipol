@@ -1578,6 +1578,34 @@ describe('Room — connection stats', () => {
   })
 })
 
+describe('Room — figures of each picture', () => {
+  it('works out the data per second of each video received, from one poll to the next', async () => {
+    setPeers('peer-1')
+    await setup({ showStats: true })
+    await clickStartCall()
+    await waitFor(() => screen.getByTitle(/mute microphone/i))
+    let bytes = 0
+    rtcPeers[0].getConnectionStats.mockImplementation(async () => {
+      bytes += 4096 // 4 KB more at each poll, every 2 s
+      return {
+        localType: 'host',
+        remoteType: 'srflx',
+        rtt: 12,
+        bytesSent: 0,
+        bytesReceived: bytes,
+        videoIn: { cam: { codec: 'VP8', width: 640, height: 360, fps: 15, bytes } },
+      }
+    })
+    await act(async () => {
+      const stream = { id: 's', getVideoTracks: () => [{ id: 'cam' }], getTracks: () => [] }
+      rtcPeers[0].dispatchEvent(new CustomEvent('remote-stream', { detail: { stream } }))
+    })
+    await waitFor(() => expect(screen.getByText('640×360 · 15 fps · 2KB/s')).toBeInTheDocument(), {
+      timeout: 6000,
+    })
+  })
+})
+
 // ── TURN credential renewal ───────────────────────────────────────────────────
 
 describe('Room — TURN credentials', () => {

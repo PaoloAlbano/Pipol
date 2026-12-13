@@ -3,8 +3,10 @@
  * The "Data usage" setting: how much a call may send.
  *   'normal' — what the video quality profile allows (see sendQuality.js)
  *   'saver'  — little video and audio, for metered or slow connections
- *   'auto'   — saver when the browser says the user wants to save data or the network is slow, normal otherwise.
- *              Only some browsers tell (Chrome on Android); elsewhere it means normal.
+ *   'auto'   — saver when the browser says the user wants to save data (the system's data saver) or the network is
+ *              very slow (2G), normal otherwise. Chromium browsers tell, also on desktop; elsewhere it means normal.
+ *              "3g" is not enough: Chrome reports it on a desktop with a high round trip (a VPN, a far relay), where
+ *              there is plenty of bandwidth.
  */
 
 import { getDataUsage } from '../p2p/storage.js'
@@ -12,7 +14,7 @@ import { getDataUsage } from '../p2p/storage.js'
 export const SAVER = 'saver'
 export const NORMAL = 'normal'
 
-const SLOW_NETWORKS = new Set(['slow-2g', '2g', '3g'])
+const SLOW_NETWORKS = new Set(['slow-2g', '2g'])
 
 const networkInfo = () => globalThis.navigator?.connection ?? null
 

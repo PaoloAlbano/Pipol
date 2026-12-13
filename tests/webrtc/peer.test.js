@@ -374,10 +374,27 @@ describe('WebRTCPeer — screen share', () => {
         { type: 'outbound-rtp', id: 'o1', kind: 'video', codecId: 'c1' }, // camera
         { type: 'outbound-rtp', id: 'o2', kind: 'video', codecId: 'c1' }, // screen
         { type: 'outbound-rtp', id: 'o3', kind: 'audio', codecId: 'c3' },
-        { type: 'inbound-rtp', id: 'i1', mediaType: 'video', codecId: 'c2' },
+        {
+          type: 'inbound-rtp',
+          id: 'i1',
+          mediaType: 'video',
+          codecId: 'c2',
+          trackIdentifier: 'remote-screen',
+          frameWidth: 1920,
+          frameHeight: 1080,
+          framesPerSecond: 4.8,
+          bytesReceived: 5000,
+        },
+        { type: 'inbound-rtp', id: 'i2', kind: 'video', codecId: 'c2' }, // a browser that does not name the track
+        { type: 'inbound-rtp', id: 'i3', kind: 'video', trackIdentifier: 'just-started' }, // nothing decoded yet
       ]
       pcs[0].getStats = async () => new Map(entries.map((e) => [e.id, e]))
-      expect(await peer.getConnectionStats()).toMatchObject({ videoCodecSent: 'VP8', videoCodecReceived: 'AV1' })
+      const stats = await peer.getConnectionStats()
+      expect(stats).toMatchObject({ videoCodecSent: 'VP8', videoCodecReceived: 'AV1' })
+      expect(stats.videoIn).toEqual({
+        'remote-screen': { codec: 'AV1', width: 1920, height: 1080, fps: 5, bytes: 5000 },
+        'just-started': { codec: null, width: null, height: null, fps: null, bytes: 0 },
+      })
 
       pcs[0].getStats = async () => new Map(entries.filter((e) => e.type !== 'inbound-rtp').map((e) => [e.id, e]))
       expect((await peer.getConnectionStats()).videoCodecReceived).toBeNull()
