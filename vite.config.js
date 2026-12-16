@@ -63,6 +63,9 @@ export default defineConfig({
         process: true,
       },
       protocolImports: true,
+      // Not `crypto`: the app's cryptography is libsodium (hypercore-crypto) and WebCrypto. Its polyfill
+      // (crypto-browserify) would put `elliptic`, which has a known weakness and no fixed version, in the app.
+      exclude: ['crypto'],
     }),
   ],
 
