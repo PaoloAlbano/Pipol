@@ -4,7 +4,7 @@
  * so it is one). The fallback through a TURN relay is covered by the unit tests, which can fake the route.
  */
 import { test, expect } from '@playwright/test'
-import { joinQuickRoom, startCall, joinCall, closeContexts } from './helpers.js'
+import { joinQuickRoom, startCall, joinCall, closeContexts, browserForReloadedPages } from './helpers.js'
 
 const QUALITY_KEY = 'p2p-chat:video-quality'
 const DATA_USAGE_KEY = 'p2p-chat:data-usage'
@@ -193,8 +193,12 @@ test.describe('Video quality', () => {
   })
 
   test('keeps sending the camera for the Picture-in-Picture window that opens when the page is hidden', async ({
-    browser,
+    browser: shared,
+    browserName,
+    playwright,
+    launchOptions,
   }) => {
+    const { browser, done } = await browserForReloadedPages({ browser: shared, browserName, playwright, launchOptions })
     const { contexts, pageA, pageB } = await call(browser, '1080p')
     try {
       await expect.poll(() => pageA.evaluate(cameraEncoding), { timeout: 30000 }).toBeTruthy()
@@ -213,6 +217,7 @@ test.describe('Video quality', () => {
       expect((await pageA.evaluate(cameraEncoding)).active).not.toBe(false)
     } finally {
       await closeContexts(contexts)
+      await done()
     }
   })
 })

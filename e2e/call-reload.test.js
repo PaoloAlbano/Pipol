@@ -5,7 +5,7 @@
  * and the others have to treat it as somebody who left and came back, not as the connection they had.
  */
 import { test, expect } from '@playwright/test'
-import { startCall, joinCall, closeContexts } from './helpers.js'
+import { startCall, joinCall, closeContexts, browserForReloadedPages } from './helpers.js'
 
 const PASSPHRASE = 'correct horse battery staple pipol e2e'
 
@@ -44,7 +44,13 @@ async function seesPlaying(page, count) {
 test.describe('Reloading the page during a call', () => {
   test.setTimeout(240_000)
 
-  test('two people reload and join again: the one who stayed sees them both', async ({ browser }) => {
+  test('two people reload and join again: the one who stayed sees them both', async ({
+    browser: shared,
+    browserName,
+    playwright,
+    launchOptions,
+  }) => {
+    const { browser, done } = await browserForReloadedPages({ browser: shared, browserName, playwright, launchOptions })
     const room = `e2e-${Date.now()}-reload`
     const contexts = await Promise.all([browser.newContext(), browser.newContext(), browser.newContext()])
     const [pageA, pageB, pageC] = await Promise.all(contexts.map((c) => c.newPage()))
@@ -69,6 +75,7 @@ test.describe('Reloading the page during a call', () => {
       for (const page of [pageC, pageA, pageB]) await seesPlaying(page, 2)
     } finally {
       await closeContexts(contexts)
+      await done()
     }
   })
 })
