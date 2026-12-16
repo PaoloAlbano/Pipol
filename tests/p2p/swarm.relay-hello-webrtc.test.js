@@ -245,6 +245,21 @@ describe('RoomSwarm — a peer that comes back on a new page', () => {
     expect(swarm.peers.has(ALICE)).toBe(true)
   })
 
+  it('is somebody who came back also when we connect to the new page before its HELLO arrives', async () => {
+    const { swarm, alice } = makeSwarm()
+    const seen = events(swarm)
+    swarm._handleSignal(helloFromAlice(alice, { session: 'page-1' }))
+    // The relay announces the new page, and we (the smaller id) start the connection to it at once
+    swarm._handleSignal({ type: 'peer-joined', peerId: ALICE })
+    await vi.waitFor(() => expect(swarm.peers.get(ALICE).pc).toBeTruthy())
+    swarm._handleSignal(helloFromAlice(alice, { session: 'page-2' }))
+    expect(seen).toEqual([
+      ['joined', ALICE],
+      ['left', ALICE],
+      ['joined', ALICE],
+    ])
+  })
+
   it('is the same person when the HELLO comes again from the same page, or from an app that does not say', () => {
     const { swarm, alice } = makeSwarm()
     const seen = events(swarm)
