@@ -648,7 +648,7 @@ export default function Room({
           swarmDetachRef.current = attachSwarmListeners(swarmProp, msgStore)
           setRelayUnreachable(false)
           const connectedPeers = swarmProp.getPeers()
-          if (!cancelled) setPeers(connectedPeers)
+          setPeers(connectedPeers)
           setStatus(connectedPeers.length > 0 ? `${connectedPeers.length} peer(s) connected` : 'waiting for peers…')
           // Catch-up: peers already in the swarm when Room mounts won't fire 'peer-joined',
           // so we send HISTORY_REQ to them directly.
