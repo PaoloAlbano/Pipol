@@ -5,7 +5,7 @@
  * and the others have to treat it as somebody who left and came back, not as the connection they had.
  */
 import { test, expect } from '@playwright/test'
-import { startCall, joinCall } from './helpers.js'
+import { startCall, joinCall, closeContexts } from './helpers.js'
 
 const PASSPHRASE = 'correct horse battery staple pipol e2e'
 
@@ -68,7 +68,7 @@ test.describe('Reloading the page during a call', () => {
 
       for (const page of [pageC, pageA, pageB]) await seesPlaying(page, 2)
     } finally {
-      await Promise.all(contexts.map((c) => c.close()))
+      await closeContexts(contexts)
     }
   })
 })

@@ -83,6 +83,21 @@ async function confirmCallSetup(page, { camera = true, microphone = true, confir
 }
 
 /**
+ * Close the browser contexts of a test. Firefox sometimes fails to close a context whose page was reloaded or hidden
+ * (an error inside its session store, "_maybeDontRestoreTabs"): that is not the app, so it does not fail the test.
+ * @param {import('@playwright/test').BrowserContext[]} contexts
+ */
+export async function closeContexts(contexts) {
+  await Promise.all(
+    contexts.map((c) =>
+      c.close().catch((err) => {
+        if (!String(err?.message).includes('_maybeDontRestoreTabs')) throw err
+      })
+    )
+  )
+}
+
+/**
  * Start a call: "Start call", then the choice of what to start with (both on unless told otherwise).
  * @param {import('@playwright/test').Page} page
  * @param {{ camera?: boolean, microphone?: boolean }} [options]

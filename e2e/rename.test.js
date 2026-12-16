@@ -76,8 +76,8 @@ test('the workspace members show the new name well before the periodic re-announ
 })
 
 test('renaming during a workspace call keeps the call and shows the new name on the tile', async ({ browser }) => {
-  const ctxA = await browser.newContext({ permissions: ['camera', 'microphone'] })
-  const ctxB = await browser.newContext({ permissions: ['camera', 'microphone'] })
+  const ctxA = await browser.newContext()
+  const ctxB = await browser.newContext()
   const pageA = await ctxA.newPage()
   const pageB = await ctxB.newPage()
 
