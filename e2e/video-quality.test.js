@@ -145,7 +145,8 @@ test.describe('Video quality', () => {
           timeout: 30000,
         })
         .toBe(true)
-      expect((await pageA.evaluate(cameraEncoding))?.maxBitrate).toBeUndefined()
+      // Not the saver yet (how big the other side shows the camera may cap it already, but not that low)
+      expect((await pageA.evaluate(cameraEncoding))?.maxBitrate ?? Infinity).toBeGreaterThan(250_000)
 
       await chooseQuality(pageA, 'Saver')
       await expect

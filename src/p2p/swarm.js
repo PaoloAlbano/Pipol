@@ -431,6 +431,8 @@ export class RoomSwarm extends EventTarget {
       sendControl: null,
       expectedFingerprint,
       _joinedFired: existing?._joinedFired ?? false,
+      // Which page it was: a HELLO from another one is a reload, also when this connection is to the new page
+      session: existing?.session,
     })
 
     pc.addEventListener('connectionstatechange', () => {
