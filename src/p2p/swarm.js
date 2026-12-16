@@ -25,6 +25,7 @@
  *   video-state   { peerId, off }   the peer turned their camera off or on during a call
  *   hand-raise    { peerId, raised } the peer raised or lowered their hand during a call
  *   call-reaction { peerId, emoji }  the peer sent a reaction (one of CALL_REACTIONS) during a call
+ *   peer-renamed  { peerId, username }  the peer changed their name
  *   view-hint     { peerId, camera, screen }  how big the peer shows our camera and our screen ({ width, height } in
  *                 device pixels, null when it does not show it, undefined when it did not say)
  *   error         { detail: Error }
@@ -90,6 +91,8 @@ export const OUTBOX_TTL_MS = 30_000
 export const OUTBOX_MAX = 200
 
 const MAX_VIEW_SIDE = 16384
+/** Longer names in a NAME message are ignored (the settings allow 32 characters). */
+const MAX_USERNAME_LENGTH = 64
 
 /** A size from a VIEW_HINT: { width, height } of sensible numbers, null (not shown), or undefined (anything else). */
 function viewSize(value) {
@@ -558,6 +561,13 @@ export class RoomSwarm extends EventTarget {
           )
         }
         break
+      case 'NAME': {
+        const username = typeof msg.username === 'string' ? msg.username.trim() : ''
+        if (!username || username.length > MAX_USERNAME_LENGTH || username === peer.username) break
+        peer.username = username
+        this.dispatchEvent(new CustomEvent('peer-renamed', { detail: { peerId: remoteId, username } }))
+        break
+      }
       case 'MSG':
         this.dispatchEvent(
           new CustomEvent('chat-message', { detail: { message: msg.message, channelName: msg.channelName } })
@@ -887,6 +897,11 @@ export class RoomSwarm extends EventTarget {
 
   getPeers() {
     return Array.from(this.peers.values())
+  }
+
+  /** Tells everybody in the room our new name (the next HELLO carries it anyway, this is for who is already here). */
+  announceName(username) {
+    this.sendToAll({ type: 'NAME', username })
   }
   setMessageCoreKey(key) {
     this.messageCoreKey = key

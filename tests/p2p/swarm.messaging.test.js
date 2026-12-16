@@ -262,6 +262,24 @@ describe('RoomSwarm two-peer — VIEW_HINT', () => {
   })
 })
 
+describe('RoomSwarm two-peer — NAME', () => {
+  it('gives the other peer our new name', () => {
+    const { swarmA, swarmB } = makeConnectedPair()
+    const renamed = collect(swarmB, 'peer-renamed')
+    swarmA.announceName('  alicia ')
+    expect(renamed).toEqual([{ peerId: PEER_A, username: 'alicia' }])
+    expect(swarmB.peers.get(PEER_A).username).toBe('alicia')
+  })
+
+  it('ignores a name that is empty, too long, not a string or the same as before', () => {
+    const { swarmA, swarmB } = makeConnectedPair()
+    const renamed = collect(swarmB, 'peer-renamed')
+    for (const username of ['', '   ', 'x'.repeat(65), 42, null, 'alice']) swarmA.announceName(username)
+    expect(renamed).toEqual([])
+    expect(swarmB.peers.get(PEER_A).username).toBe('alice')
+  })
+})
+
 describe('RoomSwarm two-peer — TYPING', () => {
   it('TYPING from A reaches B with channelName and username', () => {
     const { swarmA, swarmB } = makeConnectedPair()

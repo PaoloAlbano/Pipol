@@ -44,6 +44,7 @@ export function useWorkspaceSync(workspace, identity, onChannelsUpdated, onChann
   const swarmRef = useRef(null)
   const channelsRef = useRef(workspace?.channels ?? [])
   const identityRef = useRef(identity)
+  const myPubkey = pubkeyToHex(identity?.publicKey)
   const onChannelNotifyRef = useRef(onChannelNotify)
   const onDMOpenRef = useRef(onDMOpen)
   const onMentionNotifyRef = useRef(onMentionNotify)
@@ -243,7 +244,19 @@ export function useWorkspaceSync(workspace, identity, onChannelsUpdated, onChann
       swarm.leave()
       swarmRef.current = null
     }
-  }, [workspace?.id, workspace?.secret, identity]) // eslint-disable-line react-hooks/exhaustive-deps
+    // A new name must not rebuild the swarm (a Room, maybe with a call, runs on it): only a different identity does
+  }, [workspace?.id, workspace?.secret, myPubkey]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // A new name reaches the members list of the others now, not at the next re-announce
+  const announcedNameRef = useRef(identity?.username)
+  useEffect(() => {
+    const name = identity?.username
+    if (!name || name === announcedNameRef.current) return
+    announcedNameRef.current = name
+    if (myPubkey)
+      swarmRef.current?.sendToAll({ type: 'MEMBER_HELLO', pubkey: myPubkey, username: name, status: 'online' })
+    swarmRef.current?.announceName(name)
+  }, [identity?.username, myPubkey])
 
   const broadcastChannels = useCallback((channels) => {
     swarmRef.current?.sendToAll({ type: 'WORKSPACE_META', channels })

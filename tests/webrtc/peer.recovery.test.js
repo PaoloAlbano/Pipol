@@ -20,6 +20,7 @@ import {
   FROZEN_GIVE_UP_CHECKS,
   ROUTE_LOG_DELAY_MS,
   QUALITY_POLL_MS,
+  DIRECT_RETRY_DELAYS_MS,
 } from '../../src/webrtc/peer.js'
 
 // The peer subscribes to quality changes of the media module: capture the callback to fire it from the tests
@@ -981,6 +982,123 @@ describe('WebRTCPeer — weak connection', () => {
     const spy = vi.spyOn(pc, 'getStats')
     await advance(HEALTH_POLL_MS * 3)
     expect(spy).not.toHaveBeenCalled()
+  })
+})
+
+// ── Looking for a direct path ─────────────────────────────────────────────────
+
+describe('WebRTCPeer — a relayed connection looks for a direct path now and then', () => {
+  const [first, second] = DIRECT_RETRY_DELAYS_MS
+  const RELAYED = { local: 'relay', remote: 'srflx' }
+
+  /** A connection on the side that restarts (not the polite one), connected through the route given. */
+  async function connected({ route = RELAYED, polite = false, rtcConfig } = {}) {
+    const peer = new WebRTCPeer('p', true, stream(track('audio'), track('video')), null, polite, rtcConfig)
+    await peer.init()
+    const pc = pcs[0]
+    pc.route = route
+    await peer.handleAnswer({ type: 'answer', sdp: 'a' })
+    pc.setState('connected')
+    await advance(0)
+    pc.offerOptions.length = 0
+    return { peer, pc }
+  }
+
+  it('restarts ICE after a while, without telling the call it is reconnecting', async () => {
+    const { peer, pc } = await connected()
+    await advance(first - 1)
+    expect(restarts(pc)).toBe(0)
+    await advance(1)
+    expect(restarts(pc)).toBe(1)
+    expect(peer.status).toBe('connected')
+  })
+
+  it('tries again later, further apart, then at the last delay for as long as it stays relayed', async () => {
+    const { peer, pc } = await connected()
+    const answer = () => peer.handleAnswer({ type: 'answer', sdp: 'b' })
+    let expected = 0
+    for (const delay of [...DIRECT_RETRY_DELAYS_MS, DIRECT_RETRY_DELAYS_MS.at(-1), DIRECT_RETRY_DELAYS_MS.at(-1)]) {
+      await advance(delay - 1)
+      expect(restarts(pc)).toBe(expected)
+      await advance(1)
+      expect(restarts(pc)).toBe(++expected)
+      await answer()
+    }
+    expect(second).toBeGreaterThan(first)
+  })
+
+  it('looks again later when the route cannot be read', async () => {
+    const { peer, pc } = await connected()
+    vi.spyOn(peer, 'getConnectionStats').mockRejectedValueOnce(new Error('busy'))
+    await advance(first)
+    expect(restarts(pc)).toBe(0)
+    await advance(first)
+    expect(restarts(pc)).toBe(1)
+  })
+
+  it('stops once the connection is direct', async () => {
+    const { peer, pc } = await connected()
+    await advance(first)
+    await peer.handleAnswer({ type: 'answer', sdp: 'b' })
+    pc.route = { local: 'host', remote: 'host' } // the restart found a direct path
+    await advance(DIRECT_RETRY_DELAYS_MS.reduce((a, b) => a + b, 0) * 2)
+    expect(restarts(pc)).toBe(1)
+  })
+
+  it('does nothing on a connection that is direct from the start', async () => {
+    const { pc } = await connected({ route: { local: 'host', remote: 'srflx' } })
+    await advance(first * 10)
+    expect(restarts(pc)).toBe(0)
+  })
+
+  it('leaves it to the other side when this one is polite, and never tries with "Always relay"', async () => {
+    const { pc } = await connected({ polite: true })
+    await advance(first * 10)
+    expect(restarts(pc)).toBe(0)
+
+    pcs = []
+    const relayOnly = await connected({ rtcConfig: { iceServers: [], iceTransportPolicy: 'relay' } })
+    await advance(first * 10)
+    expect(restarts(relayOnly.pc)).toBe(0)
+  })
+
+  it('waits while the connection is busy, without counting it as a try', async () => {
+    const { peer, pc } = await connected()
+    pc.signalingState = 'have-remote-offer' // the other side is renegotiating
+    await advance(first)
+    expect(restarts(pc)).toBe(0)
+    pc.signalingState = 'stable'
+    await advance(first) // looked at again after the first delay, not the second
+    expect(restarts(pc)).toBe(1)
+    expect(peer.status).toBe('connected')
+  })
+
+  it('does not restart a connection closed while its route was being read', async () => {
+    const { peer, pc } = await connected()
+    let read
+    vi.spyOn(peer, 'getConnectionStats').mockImplementationOnce(() => new Promise((r) => (read = r)))
+    await advance(first)
+    peer.close()
+    read({ relayed: true })
+    await advance(0)
+    expect(restarts(pc)).toBe(0)
+  })
+
+  it('keeps the call going when the restart cannot be made, and tries again later', async () => {
+    const { pc } = await connected()
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    pc.createOffer = vi.fn().mockRejectedValueOnce(new Error('no')).mockImplementation(FakePC.prototype.createOffer)
+    await advance(first)
+    expect(console.warn).toHaveBeenCalledWith('[webrtc] ICE restart failed', expect.any(Error))
+    await advance(second)
+    expect(restarts(pc)).toBe(1)
+  })
+
+  it('stops looking once closed', async () => {
+    const { peer, pc } = await connected()
+    peer.close()
+    await advance(first * 10)
+    expect(restarts(pc)).toBe(0)
   })
 })
 

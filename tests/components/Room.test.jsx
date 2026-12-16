@@ -102,6 +102,7 @@ function resetSwarmMock() {
     sendToAll: vi.fn(),
     sendToPeer: vi.fn(),
     getPeers: vi.fn().mockReturnValue([]),
+    announceName: vi.fn(),
     leave: vi.fn().mockResolvedValue(undefined),
     peers: new Map(),
     _ws: { readyState: WebSocket.OPEN },
@@ -401,6 +402,33 @@ describe('Room — swarm events', () => {
     })
 
     expect(screen.getByText('carol')).toBeInTheDocument()
+  })
+
+  it('shows the new name of a peer when peer-renamed fires', async () => {
+    const carol = { id: 'peer-1', username: 'carol' }
+    swarmMock.getPeers.mockImplementation(() => [{ ...carol }])
+    await setup()
+    await act(async () => {
+      fireSwarmEvent('peer-joined', { id: 'peer-1' })
+    })
+    expect(screen.getByText('carol')).toBeInTheDocument()
+
+    carol.username = 'caroline'
+    await act(async () => {
+      fireSwarmEvent('peer-renamed', { peerId: 'peer-1', username: 'caroline' })
+    })
+    expect(screen.getByText('caroline')).toBeInTheDocument()
+    expect(screen.queryByText('carol')).toBeNull()
+  })
+
+  it('tells the room our new name when it changes, and only then', async () => {
+    const { rerender } = render(<Room {...defaultProps} />)
+    await waitFor(() => screen.getByText(/waiting for peers/i))
+    expect(swarmMock.announceName).not.toHaveBeenCalled()
+
+    rerender(<Room {...defaultProps} identity={{ ...identity, username: 'alicia' }} />)
+    expect(swarmMock.announceName).toHaveBeenCalledTimes(1)
+    expect(swarmMock.announceName).toHaveBeenCalledWith('alicia')
   })
 
   it('removes a peer from the list when peer-left fires', async () => {

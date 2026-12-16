@@ -344,6 +344,10 @@ export default function Room({
       }
     }
 
+    function onPeerRenamed() {
+      setPeers(swarm.getPeers())
+    }
+
     function onPeerLeft(e) {
       const { id } = e.detail
       clearReconnect(id)
@@ -567,6 +571,7 @@ export default function Room({
 
     swarm.addEventListener('peer-joined', onPeerJoined)
     swarm.addEventListener('peer-left', onPeerLeft)
+    swarm.addEventListener('peer-renamed', onPeerRenamed)
     swarm.addEventListener('call-init', onCallInit)
     swarm.addEventListener('call-end', onCallEnd)
     swarm.addEventListener('video-offer', onVideoOffer)
@@ -592,6 +597,7 @@ export default function Room({
     return function detach() {
       swarm.removeEventListener('peer-joined', onPeerJoined)
       swarm.removeEventListener('peer-left', onPeerLeft)
+      swarm.removeEventListener('peer-renamed', onPeerRenamed)
       swarm.removeEventListener('call-init', onCallInit)
       swarm.removeEventListener('call-end', onCallEnd)
       swarm.removeEventListener('video-offer', onVideoOffer)
@@ -642,6 +648,7 @@ export default function Room({
           swarmDetachRef.current = attachSwarmListeners(swarmProp, msgStore)
           setRelayUnreachable(false)
           const connectedPeers = swarmProp.getPeers()
+          if (!cancelled) setPeers(connectedPeers)
           setStatus(connectedPeers.length > 0 ? `${connectedPeers.length} peer(s) connected` : 'waiting for peers…')
           // Catch-up: peers already in the swarm when Room mounts won't fire 'peer-joined',
           // so we send HISTORY_REQ to them directly.
@@ -1393,6 +1400,16 @@ export default function Room({
       typingThrottleRef.current = null
     }, 2000)
   }, [identity?.username, isDM, channelName, roomCode])
+
+  // Whoever is already in the room learns a new name at once (who arrives later gets it in our HELLO). The workspace
+  // swarm does it on its own.
+  const announcedNameRef = useRef(identity?.username)
+  useEffect(() => {
+    const name = identity?.username
+    if (!name || name === announcedNameRef.current) return
+    announcedNameRef.current = name
+    if (!swarmProp) swarmRef.current?.announceName(name)
+  }, [identity?.username, swarmProp])
 
   const handleSendThreadReply = useCallback(
     async (content) => {

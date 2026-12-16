@@ -66,6 +66,13 @@ export const FROZEN_GIVE_UP_CHECKS = 6
 export const ROUTE_LOG_DELAY_MS = 3000
 /** How often (ms) the route of a connection is checked, to raise or lower what the "max" profile sends. */
 export const QUALITY_POLL_MS = 3000
+/**
+ * While a connection goes through a TURN relay, a direct path is looked for again (an ICE restart that the call does
+ * not notice) this long after it connected, then after each of the next delays, then at the last one for as long as it
+ * stays relayed. The first pair that works is the one used: a slow direct path (a name to resolve, a VPN coming up)
+ * can lose to the relay, and the network can change during the call.
+ */
+export const DIRECT_RETRY_DELAYS_MS = [15_000, 60_000, 180_000, 300_000]
 
 const NO_LIMITS = JSON.stringify(null)
 
@@ -133,6 +140,8 @@ export class WebRTCPeer extends EventTarget {
     this._view = { camera: undefined, screen: undefined }
     this._videoExpected = true // false while we asked the other side to pause all its pictures for us
     this._routeLogTimer = null
+    this._directTimer = null
+    this._directTries = 0
 
     this._status = 'connecting' // 'connecting' | 'connected' | 'poor' | 'reconnecting' | 'closed'
     this._everConnected = false
@@ -328,6 +337,44 @@ export class WebRTCPeer extends EventTarget {
     return true
   }
 
+  /**
+   * Looks for a direct path again later, while the connection is relayed (see DIRECT_RETRY_DELAYS_MS). Only one of
+   * the two sides does it, so that they do not restart at the same time; never with "Always relay".
+   */
+  _scheduleDirectCheck() {
+    clearTimeout(this._directTimer)
+    if (this._closed || this.polite || this.rtcConfig?.iceTransportPolicy === 'relay') return
+    const delay = DIRECT_RETRY_DELAYS_MS[Math.min(this._directTries, DIRECT_RETRY_DELAYS_MS.length - 1)]
+    this._directTimer = setTimeout(() => this._checkDirect().catch(() => {}), delay)
+  }
+
+  async _checkDirect() {
+    // Busy (recovering, renegotiating): looked at again later
+    const busy =
+      this._pc.connectionState !== 'connected' ||
+      this._pc.signalingState !== 'stable' ||
+      this._makingOffer ||
+      this._iceRestartPending
+    if (busy) return this._scheduleDirectCheck()
+    const stats = await this.getConnectionStats().catch(() => null)
+    if (this._closed) return
+    if (stats && !stats.relayed) return // direct: nothing to look for (a later network change restarts it anyway)
+    if (stats) {
+      this._directTries++
+      console.info(
+        `[webrtc] ${this.peerId.slice(0, 12)}… relayed, looking for a direct path (try ${this._directTries})`
+      )
+      // Not requestIceRestart: the connection works, so it is neither "reconnecting" nor counted as a failure
+      this._iceRestartPending = true
+      this._needsNegotiation = true
+      this._flushRenegotiation().catch((err) => {
+        console.warn('[webrtc] ICE restart failed', err)
+        this._iceRestartPending = false // otherwise the next checks would find it busy for ever
+      })
+    }
+    this._scheduleDirectCheck()
+  }
+
   /** A connection that never gets there is given up, after one more try of its offer in case that was lost. */
   _armConnectTimers() {
     this._resendTimer = setTimeout(() => {
@@ -357,6 +404,8 @@ export class WebRTCPeer extends EventTarget {
     this._managePolling()
     clearTimeout(this._routeLogTimer)
     this._routeLogTimer = setTimeout(() => this._logRoute(), ROUTE_LOG_DELAY_MS)
+    this._directTries = 0
+    this._scheduleDirectCheck()
   }
 
   /**
@@ -796,6 +845,7 @@ export class WebRTCPeer extends EventTarget {
     clearInterval(this._healthTimer)
     this._healthTimer = null
     clearTimeout(this._routeLogTimer)
+    clearTimeout(this._directTimer)
     clearInterval(this._qualityTimer)
     this._qualityTimer = null
     this._networkCleanup?.()

@@ -32,6 +32,9 @@ vi.mock('../../src/p2p/swarm.js', () => {
       this.sentMessages.push(msg)
     }
     sendToPeer() {}
+    announceName(username) {
+      this.sentMessages.push({ type: 'NAME', username })
+    }
   }
   return { RoomSwarm: FakeSwarm }
 })
@@ -275,6 +278,41 @@ describe('useWorkspaceSync — member presence', () => {
     })
 
     expect(result.current.members.size).toBe(0)
+    unmount()
+  })
+})
+
+describe('useWorkspaceSync — a new name', () => {
+  it('tells the others at once, on the same swarm', async () => {
+    const { rerender, unmount } = renderHook(({ identity }) => useWorkspaceSync(WORKSPACE, identity), {
+      initialProps: { identity: IDENTITY },
+    })
+    await act(async () => {})
+    const swarm = lastSwarm
+    swarm.sentMessages.length = 0
+
+    rerender({ identity: { ...IDENTITY, username: 'alicia' } })
+    await act(async () => {})
+
+    expect(lastSwarm).toBe(swarm)
+    expect(swarm.sentMessages).toEqual([
+      { type: 'MEMBER_HELLO', pubkey: 'aabb', username: 'alicia', status: 'online' },
+      { type: 'NAME', username: 'alicia' },
+    ])
+    unmount()
+  })
+
+  it('sends nothing when the name did not change', async () => {
+    const { rerender, unmount } = renderHook(({ identity }) => useWorkspaceSync(WORKSPACE, identity), {
+      initialProps: { identity: IDENTITY },
+    })
+    await act(async () => {})
+    lastSwarm.sentMessages.length = 0
+
+    rerender({ identity: { ...IDENTITY } })
+    await act(async () => {})
+
+    expect(lastSwarm.sentMessages).toEqual([])
     unmount()
   })
 })
