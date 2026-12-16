@@ -369,6 +369,21 @@ describe('startScreenShare', () => {
     await media.startScreenShare()
     expect(media.isScreenSharing()).toBe(true)
   })
+
+  it('captures the screen up to 2K at 30 fps', async () => {
+    await media.getLocalStream()
+    await media.startScreenShare()
+    expect(navigator.mediaDevices.getDisplayMedia).toHaveBeenCalledWith({
+      video: { width: { max: 2560 }, height: { max: 1440 }, frameRate: { max: 30 } },
+      audio: false,
+    })
+  })
+
+  it('asks the encoder to keep the text of the screen sharp', async () => {
+    await media.getLocalStream()
+    const { screenTrack } = await media.startScreenShare()
+    expect(screenTrack.contentHint).toBe('detail')
+  })
 })
 
 // ── stopScreenShare ────────────────────────────────────────────────────────────

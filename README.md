@@ -28,6 +28,17 @@
 
 Everybody in a call connects to everybody else (a full mesh): there is no media server. Camera and microphone controls, screen sharing and the layout switch are in the call bar; on a phone, the microphone and camera buttons are under the video.
 
+**How many people.** There is no fixed limit on a call (the relay allows up to 100 people in a room). What limits it is the mesh: each person has one connection, and one encoding of their picture, per other person. Since each picture is sent no bigger than it is shown and is paused for whoever does not see it (see *Sending what is shown* below), most of them are light thumbnails or not sent at all, while the voice always flows. As a rough guide:
+
+| People | What to expect |
+|--------|----------------|
+| up to 4 | Fine everywhere, also at 1080p |
+| 5–8 | Fine on recent computers; phones may run warm |
+| 9–12 | Possible with the strip layout (the big tile and a few thumbnails, the rest paused); it depends on the devices and the upload |
+| more | Not practical without a media server (SFU) |
+
+Max is meant for calls of 3–4 people at most. Every connection through a TURN relay also uses the bandwidth of that server.
+
 **Video quality** (Settings → Video quality, it can be changed during a call):
 
 | Profile | Camera | What is sent |
@@ -35,9 +46,21 @@ Everybody in a call connects to everybody else (a full mesh): there is no media 
 | 480p | 640×480, about 20 fps | the browser decides |
 | 720p | 1280×720, about 20 fps | the browser decides |
 | 1080p (default) | 1920×1080, about 20 fps | the browser decides |
-| Max | the biggest picture the camera has, up to 4K, at 60 fps | up to 60 fps on a **direct** connection; through a TURN relay that connection goes down to 1080p at 25 fps |
+| Max | the biggest picture the camera has, up to 4K, at 60 fps | up to 60 fps on a **direct** connection, and a shared screen up to 2K; through a TURN relay that connection goes down to 1080p, the camera at 25 fps |
 
 Max encodes the video once per direct connection, so it needs a powerful device when several people are in the call.
+
+**Data usage** (Settings → Data usage in calls, it can be changed during a call):
+
+| Setting | What is sent |
+|---------|--------------|
+| Auto (default) | Saver when the browser reports that you want to save data (the system's data saver is on) or that the connection is very slow, Normal otherwise. Chromium browsers report it; elsewhere Auto is Normal |
+| Saver | Whatever the video quality: the camera at about 360p, 15 fps and 250 kbps, the voice at 24 kbps, a shared screen at 5 fps and 1.2 Mbps (enough for text to stay sharp). About a tenth of what a browser sends by default, per person in the call |
+| Normal | What the video quality allows |
+
+**Sending what is shown.** Everybody tells each other person how big they show that person's camera and screen, and each connection sends no more than that: a camera seen as a thumbnail is sent small and light (down to 180p at 15 fps), and goes back to full quality as soon as it is put in the big place. A picture that is not shown at all (in the "+N" of the strip, or while the page is hidden with no Picture-in-Picture window) is paused for that person, and comes back when it is shown again. In a call of three or more this saves most of the upload and of the work of encoding. A version of the app that does not tell is sent the full picture, as before.
+
+A shared screen is sent at up to 1080p and 30 fps, and up to 2K (2560×1440) with Max on a direct connection. While you share a screen, it comes first: the browser keeps its text sharp rather than its motion smooth, and your camera, which the others see as a thumbnail next to it, goes down to about 360p and 400 kbps so the screen gets the bandwidth.
 
 **Starting a call.** *Start call* (and *Join*, when somebody else started one) first asks what to start with: the microphone and the camera, each on or off, remembered for the next time. What is left off is not asked of the browser, so a call with the camera off is an audio call, and the others see your avatar. During the call, the camera and microphone buttons turn on what you left off.
 
@@ -58,13 +81,13 @@ They work in the Picture-in-Picture window too. The buttons show their key when 
 
 **Screen on.** The screen stays on during a call, so a phone does not lock itself and drop the camera (in browsers that support the Screen Wake Lock; it is taken again if you leave the page and come back).
 
-**Network changes and dropped connections.** If the connection to somebody drops or the device changes network, the call restarts its connection on its own (a few tries, a few seconds apart) instead of ending. If it cannot be kept, or never connects, the call connects to that person again, waiting a little longer after each failure (2 s, 4 s, … up to 30 s), for as long as they are in the call. A picture that freezes while the connection still looks fine is treated the same way: the connection is restarted, and made again if that does not help. If your connection to the relay drops for a few seconds, the others are not told you left, so a call carries on meanwhile.
+**Network changes and dropped connections.** If the connection to somebody drops or the device changes network, the call restarts its connection on its own (a few tries, a few seconds apart) instead of ending. If it cannot be kept, or never connects, the call connects to that person again, waiting a little longer after each failure (2 s, 4 s, … up to 30 s), for as long as they are in the call. A picture that freezes while the connection still looks fine is treated the same way: the connection is restarted, and made again if that does not help. If your connection to the relay drops for a few seconds, the others are not told you left, so a call carries on meanwhile. Closing or reloading the page is leaving: the others are told at once, and after a reload you see the call in progress and can join it again. A connection that ended up going through a TURN relay looks for a direct path again now and then (after 15 s, 1 min, 3 min, then every 5 min) without interrupting the call, and stops once it is direct: the first path that works is the one used, so a direct path that was slow to be found, or a network that changed, can win the next time. "Always relay" turns this off.
 
 **What you see.** Everybody in the call has a tile from the moment they join: *Connecting…* while their picture has not arrived, *Reconnecting…* while a connection that worked is being recovered, and a *Weak connection* badge when the round trip is slow or many packets are lost.
 
 **Picture-in-Picture.** The button in the call bar opens a small window with the whole call and the mute, camera and end-call buttons. It opens by itself when you switch to another tab. Browsers without Document Picture-in-Picture show only one video in a standard Picture-in-Picture window.
 
-**Where the video passes.** Turn on *Show network stats overlay* in Settings to see, on each tile, whether the video goes `direct · same network`, `direct · internet` or `via TURN`.
+**Where the video passes.** Turn on *Show network stats overlay* in Settings to see, on each tile, whether the video goes `direct · same network`, `direct · internet` or `via TURN`, the data sent and received per second, the video codec in use (`VP8`, or `↑VP8 ↓AV1` when the two ways differ) and *data saver* when you send in the saver mode. Each picture, the camera and a shared screen alike, also shows its own size, frame rate and data per second (`1920×1080 · 5 fps · 150KB/s`); a thumbnail shows only that.
 
 ### Browser requirements
 
@@ -176,7 +199,7 @@ Releases and versions (one version for the app, the relay and the auth server, m
 |------|-----------|----------------------|
 | **Browser P2P** | Browsers cannot open raw UDP or TCP connections, so peers find each other through a relay server (WebSocket) that you have to run or use. Data is still E2E encrypted; the relay only introduces peers and forwards sealed data. | Chat and calls already go straight between browsers once connected; the relay is only needed to start. |
 | **Multi-writer convergence** | Messages are merged by timestamp — concurrent writes with identical timestamps may appear in non-deterministic order. | Integrate [Autobase v6](https://github.com/holepunchto/autobase) for true causal-order convergence. |
-| **Group video (large rooms)** | WebRTC mesh means N×(N-1)/2 connections. Practical limit ≈ 4–6 peers, fewer with the Max quality, which encodes up to 4K at 60 fps once per direct connection. | Integrate a Selective Forwarding Unit (SFU) such as [LiveKit](https://livekit.io). |
+| **Group video (large rooms)** | WebRTC mesh means N×(N-1)/2 connections, and each person encodes their picture once per other person. Pictures are sent only as big as they are shown and paused when nobody sees them, which keeps calls of about 8 people workable (see [How many people](#video-calls)); beyond about 12 the connections themselves are too many. | Integrate a Selective Forwarding Unit (SFU) such as [LiveKit](https://livekit.io). |
 | **TURN is optional** | Without a configured TURN server only public STUN is used and connections behind symmetric NATs may fail. | See [TURN server](#turn-server-calls-behind-strict-nats-and-firewalls). |
 | **OPFS availability** | OPFS requires HTTPS or localhost and is not available in all browsers. Falls back to RAM with a console warning. | Show a persistent UI warning if persistence is unavailable. |
 | **Key storage** | Identity keypair is stored in `localStorage`. | Encrypt with a user passphrase via Web Crypto (`SubtleCrypto` + AES-GCM). |

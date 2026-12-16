@@ -373,11 +373,19 @@ export async function startScreenShare() {
   if (_screenStream) return { stream: _screenStream, screenTrack: _screenTrack }
 
   const screenStream = await navigator.mediaDevices.getDisplayMedia({
-    video: { width: 1920, height: 1080, frameRate: 30 },
+    // Up to 2K: each connection sends it as it is only with the "max" profile on a direct connection, and scales it
+    // down to 1080p otherwise (see screenSendLimits in sendQuality.js)
+    video: { width: { max: 2560 }, height: { max: 1440 }, frameRate: { max: 30 } },
     audio: false,
   })
   const [screenTrack] = screenStream.getVideoTracks()
   if (!screenTrack) return null
+  // A shared screen is mostly text: when the encoder has to choose, it keeps it sharp and lowers the frame rate
+  try {
+    screenTrack.contentHint = 'detail'
+  } catch {
+    // not supported
+  }
 
   _screenStream = screenStream
   _screenTrack = screenTrack

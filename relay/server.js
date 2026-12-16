@@ -257,6 +257,8 @@ wssSignal.on('connection', (ws, req) => {
 
       // Notify new peer about all existing peers, and existing peers about newcomer
       for (const [existingId, existingWs] of room) {
+        // A peer that reconnects while its old connection is still open here is not told about itself
+        if (existingId === peerId) continue
         if (existingWs.readyState === 1) {
           existingWs.send(JSON.stringify({ type: 'peer-joined', peerId }))
           ws.send(JSON.stringify({ type: 'peer-joined', peerId: existingId }))

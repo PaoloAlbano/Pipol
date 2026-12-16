@@ -21,6 +21,29 @@ function fakeScreen() {
   }
 }
 
+function recordPeerConnections() {
+  const Native = window.RTCPeerConnection
+  window.__pcs = []
+  function Recording(...args) {
+    const pc = new Native(...args)
+    window.__pcs.push(pc)
+    return pc
+  }
+  Recording.prototype = Native.prototype
+  Object.setPrototypeOf(Recording, Native)
+  window.RTCPeerConnection = Recording
+}
+
+/** The encoding parameters of the camera and of the screen of the call connection that sends both. */
+function cameraAndScreen() {
+  const pc = window.__pcs.find(
+    (p) => p.connectionState === 'connected' && p.getSenders().filter((s) => s.track?.kind === 'video').length === 2
+  )
+  if (!pc) return null
+  const [camera, screen] = pc.getSenders().filter((s) => s.track?.kind === 'video')
+  return { camera: camera.getParameters().encodings?.[0], screen: screen.getParameters().encodings?.[0] }
+}
+
 async function screenIsPlaying(page) {
   const tile = page.locator('.video-tile', { hasText: '(screen)' })
   await expect(tile).toHaveCount(1, { timeout: 20000 })
@@ -71,6 +94,50 @@ test.describe('Screen share', () => {
       await expect(pageB.locator('.video-tile')).toHaveCount(0)
       await joinCall(pageB)
       await screenIsPlaying(pageB)
+    } finally {
+      await ctxA.close()
+      await ctxB.close()
+    }
+  })
+
+  test('the screen comes first and the camera gives way; the others see the figures of each picture', async ({
+    browser,
+  }) => {
+    const room = `e2e-${Date.now()}-screen-first`
+    const ctxA = await browser.newContext()
+    const ctxB = await browser.newContext()
+    await ctxA.addInitScript(fakeScreen)
+    await ctxA.addInitScript(recordPeerConnections)
+    await ctxB.addInitScript(() => localStorage.setItem('p2p-chat:show-stats', 'true'))
+    const pageA = await ctxA.newPage()
+    const pageB = await ctxB.newPage()
+
+    try {
+      await pageA.goto('/')
+      const canCapture = await pageA.evaluate(
+        () => document.createElement('canvas').captureStream?.(1)?.getVideoTracks().length > 0
+      )
+      test.skip(!canCapture, 'this browser captures no video from a canvas, so there is no fake screen to share')
+
+      await Promise.all([joinQuickRoom(pageA, room, 'alice-e2e'), joinQuickRoom(pageB, room, 'bob-e2e')])
+      await pageA.waitForTimeout(2500)
+      await startCall(pageA)
+      await joinCall(pageB)
+      await pageA
+        .getByTitle(/share screen/i)
+        .first()
+        .click()
+      await screenIsPlaying(pageB)
+
+      await expect
+        .poll(() => pageA.evaluate(cameraAndScreen), { timeout: 20000 })
+        .toMatchObject({ screen: { priority: 'high' }, camera: { priority: 'low', maxBitrate: 400_000 } })
+
+      // Bob sees, on the screen and on the camera of Alice, the size of each picture
+      const screenTile = pageB.locator('.video-tile', { hasText: '(screen)' })
+      await expect(screenTile.locator('.video-stats-video')).toHaveText(/^\d+×\d+ · \d+ fps/, { timeout: 15000 })
+      const cameraTile = pageB.locator('.video-tile', { hasText: 'alice-e2e' }).filter({ hasNotText: '(screen)' })
+      await expect(cameraTile.locator('.video-stats-video')).toHaveText(/^\d+×\d+/, { timeout: 15000 })
     } finally {
       await ctxA.close()
       await ctxB.close()

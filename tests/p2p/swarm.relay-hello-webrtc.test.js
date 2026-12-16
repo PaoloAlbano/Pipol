@@ -52,11 +52,11 @@ function makeSwarm() {
   return { swarm, sent, alice: new RelayCipher(KEY, ROOM) }
 }
 
-function helloFromAlice(alice) {
+function helloFromAlice(alice, extra = {}) {
   return {
     type: 'relay-data',
     from: ALICE,
-    data: alice.seal({ type: 'HELLO', username: 'alice', messageCoreKey: 'core' }, ALICE),
+    data: alice.seal({ type: 'HELLO', username: 'alice', messageCoreKey: 'core', ...extra }, ALICE),
   }
 }
 
@@ -207,5 +207,84 @@ describe('RoomSwarm — a WebRTC link that ends is not a peer that leaves', () =
 
     expect(swarm.peers.get(ALICE).pc).toBe(newPc)
     expect(left).toEqual([])
+  })
+
+  it('never becomes its own peer when the relay announces it (it comes back while its old connection is open)', async () => {
+    const { swarm, sent } = makeSwarm()
+    swarm._handleSignal({ type: 'peer-joined', peerId: ME })
+    // What a relay does with a HELLO addressed to the peer that sent it: gives it back
+    for (const frame of sent().filter((f) => f.type === 'relay-data-to' && f.to === ME)) {
+      swarm._handleSignal({ type: 'relay-data', from: ME, data: frame.data })
+    }
+    await Promise.resolve()
+
+    expect(sent().filter((f) => f.to === ME)).toHaveLength(0)
+    expect(swarm.getPeers().map((p) => p.id)).not.toContain(ME)
+    expect(peerConnections).toHaveLength(0)
+  })
+})
+
+describe('RoomSwarm — a peer that comes back on a new page', () => {
+  function events(swarm) {
+    const seen = []
+    swarm.addEventListener('peer-joined', (e) => seen.push(['joined', e.detail.id]))
+    swarm.addEventListener('peer-left', (e) => seen.push(['left', e.detail.id]))
+    return seen
+  }
+
+  it('is somebody who left and came back when the HELLO comes from another page (a reload)', () => {
+    const { swarm, alice } = makeSwarm()
+    const seen = events(swarm)
+    swarm._handleSignal(helloFromAlice(alice, { session: 'page-1' }))
+    swarm._handleSignal(helloFromAlice(alice, { session: 'page-2' }))
+    expect(seen).toEqual([
+      ['joined', ALICE],
+      ['left', ALICE],
+      ['joined', ALICE],
+    ])
+    expect(swarm.peers.has(ALICE)).toBe(true)
+  })
+
+  it('is the same person when the HELLO comes again from the same page, or from an app that does not say', () => {
+    const { swarm, alice } = makeSwarm()
+    const seen = events(swarm)
+    swarm._handleSignal(helloFromAlice(alice, { session: 'page-1' }))
+    swarm._handleSignal(helloFromAlice(alice, { session: 'page-1' })) // the DataChannel and the relay both say hello
+    swarm._handleSignal(helloFromAlice(alice))
+    swarm._handleSignal(helloFromAlice(alice, { session: 'x'.repeat(100) })) // not a session of the app
+    expect(seen).toEqual([['joined', ALICE]])
+  })
+
+  it('says which page it is in its own HELLO', () => {
+    const { swarm, sent } = makeSwarm()
+    swarm._handleSignal({ type: 'peer-joined', peerId: ALICE })
+    const hello = sent().find((f) => f.type === 'relay-data-to' && f.to === ALICE)
+    const opened = new RelayCipher(KEY, ROOM).open(hello.data, ME, ALICE)
+    expect(opened.session).toMatch(/^[0-9a-f]{24}$/)
+  })
+
+  it('tells the relay it leaves on purpose when the page is closed or reloaded, until it has left', async () => {
+    vi.stubGlobal(
+      'WebSocket',
+      class {
+        static OPEN = 1
+        readyState = 0
+        addEventListener() {}
+        send() {}
+        close() {}
+      }
+    )
+    const swarm = new RoomSwarm(ROOM, { relayKey: KEY, relayUrl: 'wss://relay.example.com' })
+    swarm.join().catch(() => {})
+    swarm._ws = { readyState: 1, send: vi.fn(), close: vi.fn() }
+
+    window.dispatchEvent(new Event('pagehide'))
+    expect(swarm._ws.send).toHaveBeenCalledWith(JSON.stringify({ type: 'leave' }))
+
+    const ws = swarm._ws
+    await swarm.leave()
+    ws.send.mockClear()
+    window.dispatchEvent(new Event('pagehide'))
+    expect(ws.send).not.toHaveBeenCalled()
   })
 })

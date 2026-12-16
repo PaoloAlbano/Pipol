@@ -61,6 +61,26 @@ const LOCAL_REACTIONS = 'local'
 
 const NO_DEVICES_OFF = { camera: false, microphone: false }
 
+/** How long the tiles must keep their size before the others are told (a window being resized sends nothing). */
+export const VIEW_HINT_DELAY_MS = 500
+
+/**
+ * What to tell a person about how we show their camera and screen, from the sizes measured in each window that shows
+ * the call: the biggest of them, null if no window shows it. Nothing for a picture no window knows about.
+ */
+export function mergeViews(sources) {
+  const hint = {}
+  for (const kind of ['camera', 'screen']) {
+    const sizes = sources.map((views) => views?.[kind]).filter((v) => v !== undefined)
+    if (sizes.length === 0) continue
+    const shown = sizes.filter(Boolean)
+    hint[kind] = shown.length
+      ? { width: Math.max(...shown.map((v) => v.width)), height: Math.max(...shown.map((v) => v.height)) }
+      : null
+  }
+  return hint
+}
+
 function missingDevicesNotice({ camera, microphone }) {
   if (camera && microphone) return 'No camera or microphone found: you joined to watch and listen.'
   if (camera) return 'No camera found (or it is in use): you joined without video.'
@@ -213,6 +233,11 @@ export default function Room({
   const retryTimerRef = useRef(null)
   const fileReceiverRef = useRef(new FileReceiver()) // receives chunked file transfers
   const pipWindowRef = useRef(null) // Document PiP window
+  // How big each person's pictures are shown: measured by each grid (the page, the PiP window), told to them
+  const viewSizesRef = useRef({ main: {}, pip: {} })
+  const viewSentRef = useRef({}) // peerId → what was last told to them
+  const viewTimerRef = useRef(null)
+  const viewHintsRef = useRef({}) // peerId → how they show our pictures (applied to the connection with them)
   const pipBtnsRef = useRef(null) // { aBtn, vBtn } for label sync
   const pipHandlersRef = useRef(null) // always-fresh toggle handlers
   const openDocPiPRef = useRef(null) // always-fresh openDocumentPiP fn
@@ -317,6 +342,10 @@ export default function Room({
         await ensureRTCPeer(id, true)
         swarm.sendToPeer(id, { type: 'CALL_INIT' })
       }
+    }
+
+    function onPeerRenamed() {
+      setPeers(swarm.getPeers())
     }
 
     function onPeerLeft(e) {
@@ -452,6 +481,12 @@ export default function Room({
       })
     }
 
+    function onViewHint(e) {
+      const { peerId, camera, screen } = e.detail
+      viewHintsRef.current[peerId] = { camera, screen }
+      rtcPeersRef.current[peerId]?.setViewHint({ camera, screen })
+    }
+
     function onHandRaise(e) {
       const { peerId, raised } = e.detail
       setRaisedHands((prev) => {
@@ -536,6 +571,7 @@ export default function Room({
 
     swarm.addEventListener('peer-joined', onPeerJoined)
     swarm.addEventListener('peer-left', onPeerLeft)
+    swarm.addEventListener('peer-renamed', onPeerRenamed)
     swarm.addEventListener('call-init', onCallInit)
     swarm.addEventListener('call-end', onCallEnd)
     swarm.addEventListener('video-offer', onVideoOffer)
@@ -546,6 +582,7 @@ export default function Room({
     if (isDM) swarm.addEventListener('dm-message', onDMMessage)
     swarm.addEventListener('video-state', onVideoState)
     swarm.addEventListener('hand-raise', onHandRaise)
+    swarm.addEventListener('view-hint', onViewHint)
     swarm.addEventListener('call-reaction', onCallReaction)
     swarm.addEventListener('screen-share-start', onScreenShareStart)
     swarm.addEventListener('screen-share-end', onScreenShareEnd)
@@ -560,6 +597,7 @@ export default function Room({
     return function detach() {
       swarm.removeEventListener('peer-joined', onPeerJoined)
       swarm.removeEventListener('peer-left', onPeerLeft)
+      swarm.removeEventListener('peer-renamed', onPeerRenamed)
       swarm.removeEventListener('call-init', onCallInit)
       swarm.removeEventListener('call-end', onCallEnd)
       swarm.removeEventListener('video-offer', onVideoOffer)
@@ -570,6 +608,7 @@ export default function Room({
       if (isDM) swarm.removeEventListener('dm-message', onDMMessage)
       swarm.removeEventListener('video-state', onVideoState)
       swarm.removeEventListener('hand-raise', onHandRaise)
+      swarm.removeEventListener('view-hint', onViewHint)
       swarm.removeEventListener('call-reaction', onCallReaction)
       swarm.removeEventListener('screen-share-start', onScreenShareStart)
       swarm.removeEventListener('screen-share-end', onScreenShareEnd)
@@ -609,6 +648,7 @@ export default function Room({
           swarmDetachRef.current = attachSwarmListeners(swarmProp, msgStore)
           setRelayUnreachable(false)
           const connectedPeers = swarmProp.getPeers()
+          setPeers(connectedPeers)
           setStatus(connectedPeers.length > 0 ? `${connectedPeers.length} peer(s) connected` : 'waiting for peers…')
           // Catch-up: peers already in the swarm when Room mounts won't fire 'peer-joined',
           // so we send HISTORY_REQ to them directly.
@@ -739,14 +779,21 @@ export default function Room({
         if (!s) continue
         const prev = prevStatsRef.current[peerId]
         const dt = prev ? (now - prev.ts) / 1000 : null
+        const perSec = (bytes, before) => (dt && dt > 0 && before != null ? Math.round((bytes - before) / dt) : null)
+        const videoIn = {}
+        for (const [trackId, v] of Object.entries(s.videoIn ?? {})) {
+          videoIn[trackId] = { ...v, bytesPerSec: perSec(v.bytes, prev?.videoIn?.[trackId]) }
+        }
         next[peerId] = {
           ...s,
-          bytesSentPerSec: dt && dt > 0 ? Math.round((s.bytesSent - prev.bytesSent) / dt) : null,
-          bytesReceivedPerSec: dt && dt > 0 ? Math.round((s.bytesReceived - prev.bytesReceived) / dt) : null,
+          videoIn,
+          bytesSentPerSec: perSec(s.bytesSent, prev?.bytesSent),
+          bytesReceivedPerSec: perSec(s.bytesReceived, prev?.bytesReceived),
         }
         prevStatsRef.current[peerId] = {
           bytesSent: s.bytesSent,
           bytesReceived: s.bytesReceived,
+          videoIn: Object.fromEntries(Object.entries(s.videoIn ?? {}).map(([id, v]) => [id, v.bytes])),
           ts: now,
         }
       }
@@ -756,6 +803,29 @@ export default function Room({
     const id = setInterval(pollStats, 2000)
     return () => clearInterval(id)
   }, [showStats, callActive])
+
+  // ── What the others send us ───────────────────────────────────────────────
+  // Stable callbacks (the grids tell their sizes in an effect): they call the current sendViewHints through a ref
+  const viewHandlerRef = useRef(handleViewSizes)
+  viewHandlerRef.current = handleViewSizes
+  const sendViewHintsRef = useRef(sendViewHints)
+  sendViewHintsRef.current = sendViewHints
+  const onMainViewSizes = useCallback((views) => viewHandlerRef.current('main', views), [])
+  const onPipViewSizes = useCallback((views) => viewHandlerRef.current('pip', views), [])
+
+  // Hidden: the others are told after a moment (the PiP window may open meanwhile); shown again: at once
+  useEffect(() => {
+    if (!callActive) return
+    const onVisibility = () => sendViewHintsRef.current(!document.hidden)
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => document.removeEventListener('visibilitychange', onVisibility)
+  }, [callActive])
+
+  useEffect(() => {
+    if (callActive) sendViewHintsRef.current()
+  }, [pipActive, callActive])
+
+  useEffect(() => () => clearTimeout(viewTimerRef.current), [])
 
   // ── Picture-in-Picture ────────────────────────────────────────────────────
 
@@ -951,6 +1021,10 @@ export default function Room({
       swarmRef.current?.rtcConfiguration
     )
     rtcPeersRef.current[peerId] = rtcPeer
+    // A new connection: how they show our pictures applies to it, and they are told again how we show theirs
+    if (viewHintsRef.current[peerId]) rtcPeer.setViewHint(viewHintsRef.current[peerId])
+    delete viewSentRef.current[peerId]
+    sendViewHints()
 
     // Late joiner while we are sharing: announce the screen stream before the SDP exchange
     if (screenStream) {
@@ -1020,7 +1094,10 @@ export default function Room({
       })
       // A closed connection must not stay in the list: it would be returned for the next call to that peer
       const isCurrent = rtcPeersRef.current[peerId] === rtcPeer
-      if (isCurrent) delete rtcPeersRef.current[peerId]
+      if (isCurrent) {
+        delete rtcPeersRef.current[peerId]
+        forgetViewHints(peerId)
+      }
       // One that could not be kept (not one we closed ourselves) is tried again while the peer is in the call
       if (isCurrent && (e.detail?.reason === 'failed' || e.detail?.reason === 'timeout')) scheduleReconnect(peerId)
     })
@@ -1122,9 +1199,48 @@ export default function Room({
     if (screenId) remoteScreenIdsRef.current[peerId] = screenId
   }
 
+  /**
+   * Tells each person in the call how big we show their camera and their screen, when that changed: they send no
+   * more than that, and pause what we do not show. A hidden page shows nothing, unless the PiP window is open.
+   * @param {boolean} [now]  Without waiting for the tiles to settle (the page was just shown again)
+   */
+  function sendViewHints(now = false) {
+    clearTimeout(viewTimerRef.current)
+    if (!now) {
+      viewTimerRef.current = setTimeout(() => sendViewHints(true), VIEW_HINT_DELAY_MS)
+      return
+    }
+    const pipOpen = Boolean(pipWindowRef.current && !pipWindowRef.current.closed)
+    const hidden = Boolean(document.hidden)
+    const sizes = viewSizesRef.current
+    for (const [peerId, rtcPeer] of Object.entries(rtcPeersRef.current)) {
+      const sources = []
+      if (!hidden) sources.push(sizes.main[peerId])
+      if (pipOpen) sources.push(sizes.pip[peerId])
+      let hint = mergeViews(sources.length ? sources : [sizes.main[peerId]])
+      if (!sources.length) hint = Object.fromEntries(Object.keys(hint).map((kind) => [kind, null]))
+      const key = JSON.stringify(hint)
+      if (key === '{}' || key === viewSentRef.current[peerId]) continue
+      viewSentRef.current[peerId] = key
+      swarmRef.current?.sendToPeer(peerId, { type: 'VIEW_HINT', ...hint })
+      rtcPeer.setVideoExpected?.(Object.values(hint).some(Boolean))
+    }
+  }
+
+  function handleViewSizes(grid, views) {
+    viewSizesRef.current = { ...viewSizesRef.current, [grid]: views }
+    sendViewHints()
+  }
+
+  function forgetViewHints(peerId) {
+    delete viewHintsRef.current[peerId]
+    delete viewSentRef.current[peerId]
+  }
+
   function cleanupRTCPeer(peerId) {
     rtcPeersRef.current[peerId]?.close()
     delete rtcPeersRef.current[peerId]
+    forgetViewHints(peerId)
     delete remoteScreenIdsRef.current[peerId]
     setRemoteStreams((prev) => {
       const next = { ...prev }
@@ -1285,6 +1401,16 @@ export default function Room({
     }, 2000)
   }, [identity?.username, isDM, channelName, roomCode])
 
+  // Whoever is already in the room learns a new name at once (who arrives later gets it in our HELLO). The workspace
+  // swarm does it on its own.
+  const announcedNameRef = useRef(identity?.username)
+  useEffect(() => {
+    const name = identity?.username
+    if (!name || name === announcedNameRef.current) return
+    announcedNameRef.current = name
+    if (!swarmProp) swarmRef.current?.announceName(name)
+  }, [identity?.username, swarmProp])
+
   const handleSendThreadReply = useCallback(
     async (content) => {
       if (!activeThread) return
@@ -1345,6 +1471,9 @@ export default function Room({
     Object.values(rtcPeersRef.current).forEach((p) => p.close())
     rtcPeersRef.current = {}
     remoteScreenIdsRef.current = {}
+    clearTimeout(viewTimerRef.current)
+    viewHintsRef.current = {}
+    viewSentRef.current = {}
     setRemoteStreams({})
     setRemoteScreens({})
     setRemoteVideoOff({})
@@ -1714,6 +1843,7 @@ export default function Room({
             onLayoutChange={setLayout}
             onSpotlightChange={setSpotlightKey}
             mirrorVideo={mirrorVideo}
+            onViewSizes={onMainViewSizes}
           />
         </main>
       )}
@@ -1776,6 +1906,7 @@ export default function Room({
             onLayoutChange={setLayout}
             onSpotlightChange={setSpotlightKey}
             mirrorVideo={mirrorVideo}
+            onViewSizes={onPipViewSizes}
           />,
           pipHost
         )}

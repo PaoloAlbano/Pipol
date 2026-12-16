@@ -16,7 +16,7 @@
  *  7. teardown does NOT call swarm.leave() when using swarmProp
  */
 
-import { render, waitFor, act } from '@testing-library/react'
+import { render, screen, waitFor, act } from '@testing-library/react'
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import Room from '../../src/components/Room.jsx'
 
@@ -103,6 +103,7 @@ function makeTrackingSwarm(peersAlreadyConnected = []) {
     getPeers: vi.fn().mockReturnValue(peersAlreadyConnected),
     sendToAll: vi.fn(),
     sendToPeer: vi.fn(),
+    announceName: vi.fn(),
     leave: vi.fn().mockResolvedValue(undefined),
     peers: new Map(),
     _ws: { readyState: WebSocket.OPEN },
@@ -204,6 +205,21 @@ describe('Room (meta swarm) — does not create its own swarm', () => {
     const swarm = makeTrackingSwarm()
     await mountRoom(channelProps('generale', swarm))
     expect(createRoomSwarm).not.toHaveBeenCalled()
+  })
+
+  it('knows the names of who was already connected when it opens', async () => {
+    const swarm = makeTrackingSwarm([{ id: 'peer-1', username: 'carol' }])
+    // Not embedded, so the participants list is on screen
+    await mountRoom({ ...channelProps('generale', swarm), embedded: false })
+    expect(await screen.findByText('carol')).toBeInTheDocument()
+  })
+
+  it('leaves telling a new name to the workspace, which owns the swarm', async () => {
+    const swarm = makeTrackingSwarm()
+    const props = channelProps('generale', swarm)
+    const { rerender } = await mountRoom(props)
+    rerender(<Room {...props} identity={{ ...identity, username: 'alicia' }} />)
+    expect(swarm.announceName).not.toHaveBeenCalled()
   })
 })
 

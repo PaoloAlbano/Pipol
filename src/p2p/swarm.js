@@ -25,10 +25,14 @@
  *   video-state   { peerId, off }   the peer turned their camera off or on during a call
  *   hand-raise    { peerId, raised } the peer raised or lowered their hand during a call
  *   call-reaction { peerId, emoji }  the peer sent a reaction (one of CALL_REACTIONS) during a call
+ *   peer-renamed  { peerId, username }  the peer changed their name
+ *   view-hint     { peerId, camera, screen }  how big the peer shows our camera and our screen ({ width, height } in
+ *                 device pixels, null when it does not show it, undefined when it did not say)
  *   error         { detail: Error }
  */
 
 import b4a from 'b4a'
+import { randomBytes } from 'hypercore-crypto'
 import { CALL_REACTIONS } from '../webrtc/callReactions.js'
 import { getIdentity, getRelayUrl } from './storage.js'
 import { DEFAULT_ICE_SERVERS, resolveIceConfig, chatIceConfig } from '../webrtc/ice.js'
@@ -79,11 +83,24 @@ const KEPT_WHILE_OFFLINE = new Set([
   'SCREEN_SHARE_END',
   'VIDEO_STATE',
   'HAND_RAISE',
+  'VIEW_HINT',
 ])
 /** Signaling that waited longer than this (ms) is no longer worth sending: the connection it was for is gone. */
 export const OUTBOX_TTL_MS = 30_000
 /** At most this many are kept; the oldest go first. */
 export const OUTBOX_MAX = 200
+
+const MAX_VIEW_SIDE = 16384
+/** Longer names in a NAME message are ignored (the settings allow 32 characters). */
+const MAX_USERNAME_LENGTH = 64
+
+/** A size from a VIEW_HINT: { width, height } of sensible numbers, null (not shown), or undefined (anything else). */
+function viewSize(value) {
+  if (value === null) return null
+  const ok = (n) => Number.isFinite(n) && n > 0 && n <= MAX_VIEW_SIDE
+  if (!value || !ok(value.width) || !ok(value.height)) return undefined
+  return { width: Math.round(value.width), height: Math.round(value.height) }
+}
 
 export class RoomSwarm extends EventTarget {
   /**
@@ -96,8 +113,12 @@ export class RoomSwarm extends EventTarget {
     super()
     this.roomCode = roomCode
     this.messageCoreKey = opts.messageCoreKey || null
-    this.peers = new Map() // peerId → { id, username, messageCoreKey, pc, dc, sendControl }
+    this.peers = new Map() // peerId → { id, username, messageCoreKey, pc, dc, sendControl, session }
     this.mode = 'webrtc'
+    // This page: a reload comes back with the same identity (the same peer id) but another session, and the others
+    // must treat it as somebody who left and came back (see HELLO)
+    this._session = b4a.toString(randomBytes(12), 'hex')
+    this._onPageHide = () => this._sayLeaving()
 
     // Encryption of everything sent through the relay; without a cipher nothing is sent there
     this._relayRoom = opts.relayKey ? roomCode : null // room name as the relay sees it
@@ -153,6 +174,8 @@ export class RoomSwarm extends EventTarget {
   async join() {
     this._identity = getIdentity()
     this._localPeerId = b4a.toString(this._identity.publicKey, 'hex')
+    // Closing or reloading the page is leaving on purpose: the others are told at once, not after the relay's wait
+    globalThis.addEventListener?.('pagehide', this._onPageHide)
 
     return new Promise((resolve, reject) => {
       const url = signalUrl(this._relayUrl)
@@ -239,6 +262,10 @@ export class RoomSwarm extends EventTarget {
   }
 
   _handleSignal(msg) {
+    // We are never one of our own peers, whatever a relay says (an older relay announces a peer that reconnects to
+    // itself, and the participants list would show us twice)
+    const other = msg.type === 'peer-joined' || msg.type === 'peer-left' ? msg.peerId : msg.from
+    if (other && other === this._localPeerId) return
     switch (msg.type) {
       case 'peer-joined':
         // Only the lexicographically smaller peer ID initiates to avoid offer glare
@@ -461,6 +488,7 @@ export class RoomSwarm extends EventTarget {
         publicKey: this._localPeerId,
         messageCoreKey: this.messageCoreKey,
         fingerprint: localFingerprint,
+        session: this._session,
       })
     })
 
@@ -510,6 +538,17 @@ export class RoomSwarm extends EventTarget {
           console.info('[swarm] DTLS fingerprint verified for', remoteId.slice(0, 16) + '…')
         }
 
+        // The same person on a new page (they reloaded it, with the same identity): for the app that is somebody who
+        // left and came back, so that a call is not kept on a connection that no longer exists
+        if (typeof msg.session === 'string' && msg.session.length <= 64) {
+          if (peer.session && peer.session !== msg.session && peer._joinedFired) {
+            console.info('[swarm] peer', remoteId.slice(0, 16) + '… came back on a new page')
+            peer._joinedFired = false
+            this.dispatchEvent(new CustomEvent('peer-left', { detail: { id: remoteId } }))
+          }
+          peer.session = msg.session
+        }
+
         this.peers.set(remoteId, peer)
         // Fire peer-joined exactly once per peer, regardless of whether HELLO
         // arrived via DataChannel or WS relay.
@@ -522,6 +561,13 @@ export class RoomSwarm extends EventTarget {
           )
         }
         break
+      case 'NAME': {
+        const username = typeof msg.username === 'string' ? msg.username.trim() : ''
+        if (!username || username.length > MAX_USERNAME_LENGTH || username === peer.username) break
+        peer.username = username
+        this.dispatchEvent(new CustomEvent('peer-renamed', { detail: { peerId: remoteId, username } }))
+        break
+      }
       case 'MSG':
         this.dispatchEvent(
           new CustomEvent('chat-message', { detail: { message: msg.message, channelName: msg.channelName } })
@@ -580,6 +626,13 @@ export class RoomSwarm extends EventTarget {
         break
       case 'HAND_RAISE':
         this.dispatchEvent(new CustomEvent('hand-raise', { detail: { peerId: remoteId, raised: msg.raised === true } }))
+        break
+      case 'VIEW_HINT':
+        this.dispatchEvent(
+          new CustomEvent('view-hint', {
+            detail: { peerId: remoteId, camera: viewSize(msg.camera), screen: viewSize(msg.screen) },
+          })
+        )
         break
       case 'CALL_REACTION':
         if (CALL_REACTIONS.includes(msg.emoji)) {
@@ -755,6 +808,7 @@ export class RoomSwarm extends EventTarget {
       publicKey: this._localPeerId,
       messageCoreKey: this.messageCoreKey,
       fingerprint: null, // no DTLS for WS-relay path — fingerprint check skipped when null
+      session: this._session,
     })
   }
 
@@ -844,16 +898,27 @@ export class RoomSwarm extends EventTarget {
   getPeers() {
     return Array.from(this.peers.values())
   }
+
+  /** Tells everybody in the room our new name (the next HELLO carries it anyway, this is for who is already here). */
+  announceName(username) {
+    this.sendToAll({ type: 'NAME', username })
+  }
   setMessageCoreKey(key) {
     this.messageCoreKey = key
+  }
+
+  /** Tells the relay we leave on purpose: it tells the room at once, instead of waiting for us to come back. */
+  _sayLeaving() {
+    if (this._ws?.readyState === WebSocket.OPEN) this._ws.send(JSON.stringify({ type: 'leave' }))
   }
 
   async leave() {
     this._leaving = true
     this._outbox = []
     clearTimeout(this._wsReconnectTimer)
+    globalThis.removeEventListener?.('pagehide', this._onPageHide)
     // Said before closing: the relay gives a connection that just drops time to come back before telling the room
-    if (this._ws?.readyState === WebSocket.OPEN) this._ws.send(JSON.stringify({ type: 'leave' }))
+    this._sayLeaving()
     this._ws?.close()
     for (const peer of this.peers.values()) {
       peer.dc?.close()

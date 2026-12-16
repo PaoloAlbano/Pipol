@@ -84,3 +84,14 @@ test('tells the room at once when the peer leaves on purpose', async () => {
   assert.equal(told(a, 'peer-b'), true)
   a.close()
 })
+
+test('does not announce a peer to itself when it comes back while its old connection is still open', async () => {
+  const code = `grace-room-${room++}`
+  const old = await join(code, 'peer-a')
+  const other = await join(code, 'peer-b')
+  const back = await join(code, 'peer-a')
+  await sleep(200)
+  const announced = back.messages.filter((m) => m.type === 'peer-joined').map((m) => m.peerId)
+  assert.deepEqual(announced, ['peer-b'])
+  for (const ws of [old, other, back]) ws.close()
+})

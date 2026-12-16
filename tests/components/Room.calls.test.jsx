@@ -7,7 +7,7 @@
 import { render, screen, waitFor, act, fireEvent, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import * as crypto from 'hypercore-crypto'
-import Room from '../../src/components/Room.jsx'
+import Room, { mergeViews } from '../../src/components/Room.jsx'
 import { createRoomSwarm } from '../../src/p2p/swarm.js'
 import { MessageStore } from '../../src/p2p/autobase.js'
 import { WebRTCPeer } from '../../src/webrtc/peer.js'
@@ -140,6 +140,8 @@ function makeFakePeer(...args) {
   peer.removeScreenStream = vi.fn().mockResolvedValue(undefined)
   peer.addLocalTrack = vi.fn().mockResolvedValue(undefined)
   peer.getConnectionStats = vi.fn().mockResolvedValue(null)
+  peer.setViewHint = vi.fn()
+  peer.setVideoExpected = vi.fn()
   rtcPeers.push(peer)
   return peer
 }
@@ -1575,6 +1577,157 @@ describe('Room — connection stats', () => {
       rtcPeers[0].dispatchEvent(new CustomEvent('remote-stream', { detail: { stream: { id: 's' } } }))
     })
     await waitFor(() => expect(screen.getByText(/host ↔ srflx/)).toBeInTheDocument(), { timeout: 4000 })
+  })
+})
+
+describe('Room — figures of each picture', () => {
+  it('works out the data per second of each video received, from one poll to the next', async () => {
+    setPeers('peer-1')
+    await setup({ showStats: true })
+    await clickStartCall()
+    await waitFor(() => screen.getByTitle(/mute microphone/i))
+    let bytes = 0
+    rtcPeers[0].getConnectionStats.mockImplementation(async () => {
+      bytes += 4096 // 4 KB more at each poll, every 2 s
+      return {
+        localType: 'host',
+        remoteType: 'srflx',
+        rtt: 12,
+        bytesSent: 0,
+        bytesReceived: bytes,
+        videoIn: { cam: { codec: 'VP8', width: 640, height: 360, fps: 15, bytes } },
+      }
+    })
+    await act(async () => {
+      const stream = { id: 's', getVideoTracks: () => [{ id: 'cam' }], getTracks: () => [] }
+      rtcPeers[0].dispatchEvent(new CustomEvent('remote-stream', { detail: { stream } }))
+    })
+    await waitFor(() => expect(screen.getByText('640×360 · 15 fps · 2KB/s')).toBeInTheDocument(), {
+      timeout: 6000,
+    })
+  })
+})
+
+describe('mergeViews', () => {
+  it('takes the biggest size of the windows that show a picture, and null when none shows it', () => {
+    const big = { width: 1280, height: 720 }
+    const small = { width: 320, height: 180 }
+    expect(
+      mergeViews([
+        { camera: small, screen: null },
+        { camera: big, screen: null },
+      ])
+    ).toEqual({
+      camera: big,
+      screen: null,
+    })
+    expect(mergeViews([{ camera: small }, undefined])).toEqual({ camera: small })
+  })
+})
+
+describe('Room — telling the others how big we show them', () => {
+  const hintsTo = (peerId) =>
+    swarmMock.sendToPeer.mock.calls.filter(([to, msg]) => to === peerId && msg.type === 'VIEW_HINT').map(([, m]) => m)
+
+  function setHidden(hidden) {
+    Object.defineProperty(document, 'hidden', { value: hidden, configurable: true })
+    document.dispatchEvent(new Event('visibilitychange'))
+  }
+  afterEach(() => {
+    delete document.hidden
+  })
+
+  async function callWithPicture() {
+    setPeers('peer-1')
+    await startCall()
+    await act(async () => {
+      const stream = { id: 's', getVideoTracks: () => [{ id: 'cam' }], getTracks: () => [] }
+      rtcPeers[0].dispatchEvent(new CustomEvent('remote-stream', { detail: { stream } }))
+    })
+  }
+
+  it('tells each person in the call how big their camera is shown, once the tiles have settled', async () => {
+    await callWithPicture()
+    await waitFor(() => expect(hintsTo('peer-1')).toHaveLength(1), { timeout: 3000 })
+    const [hint] = hintsTo('peer-1')
+    expect(hint.camera.width).toBeGreaterThan(0)
+    expect(hint.camera.height).toBeGreaterThan(0)
+  })
+
+  it('asks them to pause their pictures while the page is hidden, and to send them again when it is shown', async () => {
+    await callWithPicture()
+    await waitFor(() => expect(hintsTo('peer-1')).toHaveLength(1), { timeout: 3000 })
+
+    act(() => setHidden(true))
+    await waitFor(() => expect(hintsTo('peer-1').at(-1)).toEqual({ type: 'VIEW_HINT', camera: null }), {
+      timeout: 3000,
+    })
+    expect(rtcPeers[0].setVideoExpected).toHaveBeenLastCalledWith(false)
+
+    act(() => setHidden(false))
+    expect(hintsTo('peer-1').at(-1).camera.width).toBeGreaterThan(0) // at once, not after the delay
+    expect(rtcPeers[0].setVideoExpected).toHaveBeenLastCalledWith(true)
+  })
+
+  it('keeps telling the sizes of the Picture-in-Picture window while the page is hidden behind it', async () => {
+    Object.defineProperty(document, 'pictureInPictureEnabled', { value: true, configurable: true })
+    const pip = {
+      document: document.implementation.createHTMLDocument('pip'),
+      addEventListener: vi.fn(),
+      closed: false,
+    }
+    pip.close = vi.fn(() => (pip.closed = true))
+    window.documentPictureInPicture = { requestWindow: vi.fn().mockResolvedValue(pip) }
+    try {
+      await callWithPicture()
+      await waitFor(() => expect(hintsTo('peer-1')).toHaveLength(1), { timeout: 3000 })
+      // Room opens the window for a video that is ready to play
+      const video = document.createElement('video')
+      video.className = 'video-element'
+      Object.defineProperty(video, 'readyState', { value: 1 })
+      document.body.appendChild(video)
+      await userEvent.click(screen.getAllByTitle(/open picture-in-picture/i)[0])
+      video.remove()
+      await waitFor(() => expect(pip.document.querySelector('.video-container--pip')).not.toBeNull())
+
+      act(() => setHidden(true))
+      await new Promise((r) => setTimeout(r, 900))
+      const last = hintsTo('peer-1').at(-1)
+      expect(last.camera).not.toBeNull()
+      expect(last.camera.width).toBeGreaterThan(0)
+    } finally {
+      delete window.documentPictureInPicture
+      delete document.pictureInPictureEnabled
+    }
+  })
+
+  it('asks for nothing of a picture shown in no window', async () => {
+    await callWithPicture()
+    await waitFor(() => expect(hintsTo('peer-1')).toHaveLength(1), { timeout: 3000 })
+    act(() => setHidden(true))
+    await waitFor(() => expect(hintsTo('peer-1').at(-1).camera).toBeNull(), { timeout: 3000 })
+  })
+
+  it('applies what a person says about how they show us to the connection with them', async () => {
+    setPeers('peer-1')
+    await startCall()
+    await fire('view-hint', { peerId: 'peer-1', camera: { width: 320, height: 192 }, screen: undefined })
+    expect(rtcPeers[0].setViewHint).toHaveBeenCalledWith({ camera: { width: 320, height: 192 }, screen: undefined })
+  })
+
+  it('keeps what a person said until the connection with them is made', async () => {
+    await startCall()
+    await fire('view-hint', { peerId: 'peer-5', camera: null })
+    await fire('call-init', { peerId: 'peer-5' })
+    expect(rtcPeers[0].setViewHint).toHaveBeenCalledWith({ camera: null, screen: undefined })
+  })
+
+  it('tells nothing after the call has ended', async () => {
+    await callWithPicture()
+    await userEvent.click(screen.getAllByTitle(/leave video call/i)[0])
+    swarmMock.sendToPeer.mockClear()
+    await new Promise((r) => setTimeout(r, 700))
+    expect(hintsTo('peer-1')).toHaveLength(0)
   })
 })
 

@@ -240,6 +240,46 @@ describe('RoomSwarm two-peer — HAND_RAISE and CALL_REACTION', () => {
   })
 })
 
+describe('RoomSwarm two-peer — VIEW_HINT', () => {
+  it('tells the other peer how big its camera and screen are shown, or that they are not', () => {
+    const { swarmA, swarmB } = makeConnectedPair()
+    const hints = collect(swarmB, 'view-hint')
+    swarmA.sendToAll({ type: 'VIEW_HINT', camera: { width: 320.4, height: 180 }, screen: null })
+    expect(hints).toHaveLength(1)
+    expect(hints[0]).toMatchObject({ camera: { width: 320, height: 180 }, screen: null })
+    expect(hints[0].peerId).toBeTruthy()
+  })
+
+  it('takes a size that is not a sensible one as not said', () => {
+    const { swarmA, swarmB } = makeConnectedPair()
+    const hints = collect(swarmB, 'view-hint')
+    swarmA.sendToAll({ type: 'VIEW_HINT', camera: { width: -1, height: 10 }, screen: { width: 1e9, height: 10 } })
+    swarmA.sendToAll({ type: 'VIEW_HINT', camera: 'big' })
+    expect(hints.map(({ camera, screen }) => [camera, screen])).toEqual([
+      [undefined, undefined],
+      [undefined, undefined],
+    ])
+  })
+})
+
+describe('RoomSwarm two-peer — NAME', () => {
+  it('gives the other peer our new name', () => {
+    const { swarmA, swarmB } = makeConnectedPair()
+    const renamed = collect(swarmB, 'peer-renamed')
+    swarmA.announceName('  alicia ')
+    expect(renamed).toEqual([{ peerId: PEER_A, username: 'alicia' }])
+    expect(swarmB.peers.get(PEER_A).username).toBe('alicia')
+  })
+
+  it('ignores a name that is empty, too long, not a string or the same as before', () => {
+    const { swarmA, swarmB } = makeConnectedPair()
+    const renamed = collect(swarmB, 'peer-renamed')
+    for (const username of ['', '   ', 'x'.repeat(65), 42, null, 'alice']) swarmA.announceName(username)
+    expect(renamed).toEqual([])
+    expect(swarmB.peers.get(PEER_A).username).toBe('alice')
+  })
+})
+
 describe('RoomSwarm two-peer — TYPING', () => {
   it('TYPING from A reaches B with channelName and username', () => {
     const { swarmA, swarmB } = makeConnectedPair()
