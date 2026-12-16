@@ -25,6 +25,8 @@
  *   video-state   { peerId, off }   the peer turned their camera off or on during a call
  *   hand-raise    { peerId, raised } the peer raised or lowered their hand during a call
  *   call-reaction { peerId, emoji }  the peer sent a reaction (one of CALL_REACTIONS) during a call
+ *   view-hint     { peerId, camera, screen }  how big the peer shows our camera and our screen ({ width, height } in
+ *                 device pixels, null when it does not show it, undefined when it did not say)
  *   error         { detail: Error }
  */
 
@@ -79,11 +81,22 @@ const KEPT_WHILE_OFFLINE = new Set([
   'SCREEN_SHARE_END',
   'VIDEO_STATE',
   'HAND_RAISE',
+  'VIEW_HINT',
 ])
 /** Signaling that waited longer than this (ms) is no longer worth sending: the connection it was for is gone. */
 export const OUTBOX_TTL_MS = 30_000
 /** At most this many are kept; the oldest go first. */
 export const OUTBOX_MAX = 200
+
+const MAX_VIEW_SIDE = 16384
+
+/** A size from a VIEW_HINT: { width, height } of sensible numbers, null (not shown), or undefined (anything else). */
+function viewSize(value) {
+  if (value === null) return null
+  const ok = (n) => Number.isFinite(n) && n > 0 && n <= MAX_VIEW_SIDE
+  if (!value || !ok(value.width) || !ok(value.height)) return undefined
+  return { width: Math.round(value.width), height: Math.round(value.height) }
+}
 
 export class RoomSwarm extends EventTarget {
   /**
@@ -584,6 +597,13 @@ export class RoomSwarm extends EventTarget {
         break
       case 'HAND_RAISE':
         this.dispatchEvent(new CustomEvent('hand-raise', { detail: { peerId: remoteId, raised: msg.raised === true } }))
+        break
+      case 'VIEW_HINT':
+        this.dispatchEvent(
+          new CustomEvent('view-hint', {
+            detail: { peerId: remoteId, camera: viewSize(msg.camera), screen: viewSize(msg.screen) },
+          })
+        )
         break
       case 'CALL_REACTION':
         if (CALL_REACTIONS.includes(msg.emoji)) {

@@ -49,6 +49,7 @@ export default function VideoGrid({
   onSpotlightChange,
   mirrorVideo = true,
   pip = false,
+  onViewSizes,
 }) {
   const stageRef = useRef(null)
   const size = useElementSize(stageRef)
@@ -157,6 +158,14 @@ export default function VideoGrid({
     if (!isSpotlight) onLayoutChange('spotlight')
   }
 
+  // How big each person's camera and screen are shown here, in device pixels, so they send no more than that (null:
+  // not shown, in the "+N" of the strip). Rounded up, so a tile that moves by a few pixels changes nothing.
+  const views = viewSizes(tiles, placed, globalThis.devicePixelRatio || 1)
+  const viewsKey = JSON.stringify(views)
+  useEffect(() => {
+    onViewSizes?.(JSON.parse(viewsKey))
+  }, [viewsKey, onViewSizes])
+
   // Every tile of somebody else shows the figures of its own picture (a camera and a screen are two videos on the same
   // connection); a tile wide enough also shows the connection. A thumbnail too narrow even for that shows nothing.
   function statsOf(tile, rect) {
@@ -236,6 +245,22 @@ export default function VideoGrid({
       </div>
     </div>
   )
+}
+
+const VIEW_ROUNDING = 32
+
+/** { [peerId]: { camera?, screen? } }: { width, height } of each picture shown, null for one that is not. */
+function viewSizes(tiles, placed, pixelRatio) {
+  const shown = new Map(placed.map(({ key, rect }) => [key, rect]))
+  const round = (n) => Math.ceil((n * pixelRatio) / VIEW_ROUNDING) * VIEW_ROUNDING
+  const views = {}
+  for (const tile of tiles) {
+    const rect = shown.get(tile.key)
+    const view =
+      rect && rect.width > 0 && rect.height > 0 ? { width: round(rect.width), height: round(rect.height) } : null
+    views[tile.peerId] = { ...views[tile.peerId], [tile.screen ? 'screen' : 'camera']: view }
+  }
+  return views
 }
 
 function boxOf(rect) {

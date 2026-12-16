@@ -363,6 +363,68 @@ describe('VideoGrid — choosing what is in the big place', () => {
   })
 })
 
+describe('VideoGrid — how big each picture is shown', () => {
+  const peer = (id) => ({ id, username: id })
+  const views = (onViewSizes) => onViewSizes.mock.calls.at(-1)[0]
+
+  it('tells the size of each camera and screen in device pixels, rounded up', () => {
+    const onViewSizes = vi.fn()
+    vi.stubGlobal('devicePixelRatio', 2)
+    try {
+      setup({
+        peers: [peer('p1')],
+        remoteStreams: { p1: makeFakeStream() },
+        remoteScreens: { p1: makeFakeStream() },
+        layout: 'spotlight',
+        spotlightKey: 'p1:screen',
+        onViewSizes,
+      })
+    } finally {
+      vi.unstubAllGlobals()
+    }
+    const { camera, screen: shared } = views(onViewSizes).p1
+    expect(shared.width).toBeGreaterThan(camera.width)
+    for (const v of [camera, shared]) {
+      expect(v.width % 32).toBe(0)
+      expect(v.height % 32).toBe(0)
+    }
+  })
+
+  it('tells that a camera in the "+N" of the strip is not shown', () => {
+    const onViewSizes = vi.fn()
+    const ids = Array.from({ length: 12 }, (_, i) => `p${i}`)
+    setup({
+      peers: ids.map(peer),
+      remoteStreams: Object.fromEntries(ids.map((id) => [id, makeFakeStream()])),
+      layout: 'spotlight',
+      spotlightKey: 'p0',
+      onViewSizes,
+    })
+    const sizes = views(onViewSizes)
+    expect(sizes.p0.camera.width).toBeGreaterThan(0)
+    expect(Object.values(sizes).filter((v) => v.camera === null).length).toBeGreaterThan(0)
+  })
+
+  it('counts a pixel as a device pixel where the browser does not tell the ratio', () => {
+    const onViewSizes = vi.fn()
+    vi.stubGlobal('devicePixelRatio', undefined)
+    try {
+      setup({ peers: [peer('p1')], remoteStreams: { p1: makeFakeStream() }, onViewSizes })
+    } finally {
+      vi.unstubAllGlobals()
+    }
+    expect(views(onViewSizes).p1.camera.width).toBeGreaterThan(0)
+  })
+
+  it('tells again only when a size changes', () => {
+    const onViewSizes = vi.fn()
+    const props = { peers: [peer('p1')], remoteStreams: { p1: makeFakeStream() }, onViewSizes }
+    const { rerender } = render(<VideoGrid {...{ localStream: makeFakeStream(), localUsername: 'me', ...props }} />)
+    rerender(<VideoGrid {...{ localStream: makeFakeStream(), localUsername: 'me', ...props }} />)
+    expect(onViewSizes).toHaveBeenCalledTimes(1)
+  })
+})
+
 describe('VideoGrid — Picture-in-Picture window', () => {
   const peers = [
     { id: 'peer-1', username: 'alice' },

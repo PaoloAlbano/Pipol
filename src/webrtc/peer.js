@@ -24,7 +24,15 @@
 import { DEFAULT_ICE_SERVERS } from './ice.js'
 import { getVideoQuality } from '../p2p/storage.js'
 import { onVideoQualityChange } from './media.js'
-import { MAX_PROFILE, sendLimits, audioSendLimits, screenSendLimits, applySendLimits } from './sendQuality.js'
+import {
+  MAX_PROFILE,
+  sendLimits,
+  audioSendLimits,
+  screenSendLimits,
+  applySendLimits,
+  viewLimits,
+  stricterLimits,
+} from './sendQuality.js'
 import { SAVER, dataMode as currentDataMode, onDataModeChange } from './dataUsage.js'
 import { sdpFingerprint } from './sdp.js'
 
@@ -66,7 +74,7 @@ const newHealth = () => ({
   received: 0,
   bad: 0,
   good: 0,
-  video: { seen: false, frames: 0, bytes: 0, still: 0, restarted: false },
+  video: { seen: false, frames: 0, bytes: 0, still: 0, restarted: false, grace: 0 },
 })
 
 export class WebRTCPeer extends EventTarget {
@@ -121,6 +129,9 @@ export class WebRTCPeer extends EventTarget {
     this._qualityTimer = null
     this._unsubscribeQuality = null
     this._unsubscribeDataMode = null
+    // How big the other side shows our camera and our screen (null: not shown, undefined: not told)
+    this._view = { camera: undefined, screen: undefined }
+    this._videoExpected = true // false while we asked the other side to pause all its pictures for us
     this._routeLogTimer = null
 
     this._status = 'connecting' // 'connecting' | 'connected' | 'poor' | 'reconnecting' | 'closed'
@@ -498,11 +509,16 @@ export class WebRTCPeer extends EventTarget {
       v.seen = flowing
       return
     }
-    if (globalThis.document?.hidden) {
+    if (globalThis.document?.hidden || !this._videoExpected) {
       v.still = 0
       return
     }
+    if (!progressed && v.grace > 0) {
+      v.grace--
+      return
+    }
     if (progressed) {
+      v.grace = 0
       if (v.still >= FROZEN_CHECKS) {
         console.info(`[webrtc] ${this.peerId.slice(0, 12)}… video is moving again`)
         if (this._status === 'reconnecting') this._setStatus('connected')
@@ -547,6 +563,31 @@ export class WebRTCPeer extends EventTarget {
     this._managePolling()
   }
 
+  /**
+   * What the other side says about how it shows our pictures (see Room.jsx): each is sent no bigger than that, and
+   * paused when it is not shown.
+   * @param {{ camera?: { width: number, height: number } | null, screen?: { width: number, height: number } | null }} view
+   */
+  setViewHint(view) {
+    if (this._closed) return
+    const next = { camera: view?.camera, screen: view?.screen }
+    if (JSON.stringify(next) === JSON.stringify(this._view)) return
+    this._view = next
+    this._syncQuality().catch(() => {})
+  }
+
+  /**
+   * Whether pictures should be arriving from the other side. We tell it to pause them when we show none of them
+   * (for instance a person in the "+N" of the strip): meanwhile the picture standing still is not a frozen connection.
+   * @param {boolean} expected
+   */
+  setVideoExpected(expected) {
+    if (expected === this._videoExpected) return
+    this._videoExpected = expected
+    // Once they come back, the first frames take a moment: a few checks of grace before a still picture counts
+    this._health.video = { ...this._health.video, still: 0, restarted: false, grace: expected ? FROZEN_CHECKS : 0 }
+  }
+
   /** Tells each sender what it may send, given the profile, the data mode and how the media reaches the other side. */
   async _syncQuality() {
     if (this._closed || !this._pc) return
@@ -560,10 +601,17 @@ export class WebRTCPeer extends EventTarget {
     }
 
     const limitsOf = {
-      video: (track) =>
-        sendLimits(this._quality, route, track.getSettings?.() ?? {}, this._dataMode, Boolean(this._senders.screen)),
+      video: (track) => {
+        const settings = track.getSettings?.() ?? {}
+        const own = sendLimits(this._quality, route, settings, this._dataMode, Boolean(this._senders.screen))
+        return stricterLimits(own, viewLimits(this._view.camera, settings, 'cover'))
+      },
       audio: () => audioSendLimits(this._dataMode),
-      screen: (track) => screenSendLimits(this._dataMode, this._quality, route, track.getSettings?.() ?? {}),
+      screen: (track) => {
+        const settings = track.getSettings?.() ?? {}
+        const own = screenSendLimits(this._dataMode, this._quality, route, settings)
+        return stricterLimits(own, viewLimits(this._view.screen, settings, 'contain'))
+      },
     }
     for (const kind of ['video', 'audio', 'screen']) {
       const sender = this._senders[kind]

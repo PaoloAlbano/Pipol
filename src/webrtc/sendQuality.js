@@ -113,6 +113,62 @@ export function screenSendLimits(mode, profile, route = 'unknown', captured = {}
   return { ...scaled, ...FIRST }
 }
 
+// ── What the other side shows ─────────────────────────────────────────────────
+// Each person tells each other person how big they show their camera and their screen (see Room.jsx), and each
+// connection sends no more than that: a thumbnail does not need Full HD. A picture they do not show at all is paused.
+
+/** Sizes of picture sent for what is shown (the short side), smallest first: small changes of a tile change nothing. */
+const VIEW_STEPS = [180, 360, 540, 720, 1080, 1440]
+/** Upper bound of the bitrate of a camera for each of those sizes; above the last one the other limits decide. */
+const VIEW_CAMERA_BITRATE = { 180: 150_000, 360: 400_000, 540: 800_000, 720: 1_500_000, 1080: 3_000_000 }
+/** A camera shown this small is sent at this frame rate at most. */
+const VIEW_THUMBNAIL = { shortSide: 180, maxFramerate: 15 }
+
+/**
+ * Limits for a picture shown `view` big by the other side (null: not shown).
+ * @param {{ width: number, height: number } | null | undefined} view  In device pixels; undefined when not known
+ * @param {{ width?: number, height?: number }} captured  Size of the picture captured here
+ * @param {'cover'|'contain'} fit  A camera fills its tile (cover), a screen fits in it whole (contain)
+ * @returns {object | null}  null: nothing to limit
+ */
+export function viewLimits(view, captured = {}, fit = 'cover') {
+  if (view === undefined) return null
+  if (view === null) return { active: false }
+  const width = Number(captured.width) || 0
+  const height = Number(captured.height) || 0
+  if (!width || !height || !(view.width > 0) || !(view.height > 0)) return null
+
+  // How much the picture can be scaled down and still be as big as it is shown
+  const ratios = [width / view.width, height / view.height]
+  const fitScale = Math.max(1, fit === 'cover' ? Math.min(...ratios) : Math.max(...ratios))
+  const shortSide = Math.min(width, height)
+  const needed = shortSide / fitScale
+  const step = VIEW_STEPS.find((s) => s >= needed)
+  if (!step) return null
+  const limits = { scaleResolutionDownBy: Math.max(1, shortSide / step) }
+  if (fit === 'cover' && VIEW_CAMERA_BITRATE[step]) limits.maxBitrate = VIEW_CAMERA_BITRATE[step]
+  if (fit === 'cover' && step <= VIEW_THUMBNAIL.shortSide) limits.maxFramerate = VIEW_THUMBNAIL.maxFramerate
+  return limits
+}
+
+/**
+ * The stricter of two sets of limits: the smaller bitrate and frame rate, the bigger scale-down, paused if either is.
+ * The priority comes from `base`.
+ */
+export function stricterLimits(base, extra) {
+  if (!extra) return base
+  if (!base) return { ...extra }
+  const merged = { ...base }
+  for (const key of ['maxBitrate', 'maxFramerate']) {
+    if (extra[key] != null) merged[key] = base[key] != null ? Math.min(base[key], extra[key]) : extra[key]
+  }
+  if (extra.scaleResolutionDownBy != null) {
+    merged.scaleResolutionDownBy = Math.max(base.scaleResolutionDownBy ?? 1, extra.scaleResolutionDownBy)
+  }
+  if (extra.active === false) merged.active = false
+  return merged
+}
+
 /**
  * Applies limits to a sender (null clears them). Never throws: a browser that refuses keeps its defaults.
  * @param {RTCRtpSender} sender
@@ -128,6 +184,9 @@ export async function applySendLimits(sender, limits) {
       if (limits?.[key] != null) encoding[key] = limits[key]
       else delete encoding[key]
     }
+    // Paused when the other side does not show the picture; sending again as soon as it does
+    if (limits?.active === false) encoding.active = false
+    else if (encoding.active === false) encoding.active = true
     await sender.setParameters(params)
     return true
   } catch (err) {

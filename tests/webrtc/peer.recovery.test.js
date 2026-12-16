@@ -679,6 +679,56 @@ describe('WebRTCPeer — the saver data mode', () => {
     expect(sender(pc, 'video').setParameters).toHaveBeenCalledTimes(1)
   })
 
+  it('sends the camera no bigger than the other side shows it, on top of its own limits', async () => {
+    const { peer, pc } = await establishedPeer({ quality: 'max', videoSettings: { width: 1920, height: 1080 } })
+    peer.setViewHint({ camera: { width: 320, height: 180 } })
+    await advance(0)
+    expect(sender(pc, 'video').params.encodings[0]).toEqual({
+      maxFramerate: 15,
+      maxBitrate: 150_000,
+      scaleResolutionDownBy: 6,
+    })
+
+    peer.setViewHint({ camera: { width: 1920, height: 1080 } }) // put in the big place
+    await advance(0)
+    expect(sender(pc, 'video').params.encodings[0]).toEqual({
+      maxFramerate: 60,
+      maxBitrate: 3_000_000,
+      scaleResolutionDownBy: 1,
+    })
+  })
+
+  it('pauses a picture the other side does not show, and sends it again when it does', async () => {
+    const { peer, pc } = await establishedPeer()
+    peer.setViewHint({ camera: null })
+    await advance(0)
+    expect(sender(pc, 'video').params.encodings[0].active).toBe(false)
+
+    peer.setViewHint({})
+    await advance(0)
+    expect(sender(pc, 'video').params.encodings[0]).toEqual({ active: true })
+  })
+
+  it('sends a shared screen no bigger than the other side shows it, still first', async () => {
+    const { peer, pc } = await establishedPeer({ quality: 'max' })
+    await peer.addScreenStream(stream(track('video', { width: 2560, height: 1440 })))
+    peer.setViewHint({ screen: { width: 1280, height: 720 } })
+    await advance(0)
+    expect(sender(pc, 'video', 1).params.encodings[0]).toMatchObject({ scaleResolutionDownBy: 2, priority: 'high' })
+  })
+
+  it('does nothing for a hint that changes nothing, or once closed', async () => {
+    const { peer, pc } = await establishedPeer()
+    peer.setViewHint({ camera: { width: 320, height: 180 } })
+    await advance(0)
+    const calls = sender(pc, 'video').setParameters.mock.calls.length
+    peer.setViewHint({ camera: { width: 320, height: 180 } })
+    peer.close()
+    peer.setViewHint({ camera: null })
+    await advance(0)
+    expect(sender(pc, 'video').setParameters.mock.calls.length).toBe(calls)
+  })
+
   it('says in the stats which mode it sends with', async () => {
     const { peer } = await establishedPeer({ dataMode: 'saver' })
     expect((await peer.getConnectionStats()).dataMode).toBe('saver')
@@ -1025,6 +1075,28 @@ describe('WebRTCPeer — video that freezes on a connection that says it is fine
     vi.spyOn(peer, 'requestIceRestart').mockReturnValue(false)
     for (let i = 0; i < FROZEN_CHECKS; i++) await check(pc, { frames: 0 })
     expect(peer.status).toBe('poor')
+  })
+
+  it('does not count the time while we asked the other side to pause its pictures', async () => {
+    const { peer, pc, closed } = await frozenAfterMoving()
+    peer.setVideoExpected(false)
+    for (let i = 0; i < FROZEN_GIVE_UP_CHECKS + 2; i++) await check(pc, { frames: 0 })
+    expect(restarts(pc)).toBe(0)
+    expect(closed).not.toHaveBeenCalled()
+  })
+
+  it('waits for the pictures to arrive again before judging them, once they are asked for again', async () => {
+    const { peer, pc } = await frozenAfterMoving()
+    peer.setVideoExpected(false)
+    await check(pc, { frames: 0 })
+    peer.setVideoExpected(true)
+    peer.setVideoExpected(true) // telling it twice changes nothing
+    for (let i = 0; i < FROZEN_CHECKS + 1; i++) await check(pc, { frames: 0 }) // the first frames take a moment
+    expect(restarts(pc)).toBe(0)
+
+    await check(pc) // they are arriving
+    for (let i = 0; i < FROZEN_CHECKS; i++) await check(pc, { frames: 0 })
+    expect(restarts(pc)).toBe(1)
   })
 })
 

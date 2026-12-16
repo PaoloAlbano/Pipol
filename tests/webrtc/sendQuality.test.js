@@ -11,6 +11,8 @@ import {
   applySendLimits,
   audioSendLimits,
   screenSendLimits,
+  viewLimits,
+  stricterLimits,
 } from '../../src/webrtc/sendQuality.js'
 
 describe('sendLimits', () => {
@@ -195,5 +197,90 @@ describe('applySendLimits — priority', () => {
     expect(params.encodings[0]).toEqual({ priority: 'high', networkPriority: 'high' })
     await applySendLimits(sender, null)
     expect(params.encodings[0]).toEqual({})
+  })
+})
+
+describe('viewLimits — sending no more than the other side shows', () => {
+  const hd = { width: 1920, height: 1080 }
+
+  it('limits nothing when the other side did not say', () => {
+    expect(viewLimits(undefined, hd)).toBeNull()
+  })
+
+  it('pauses a picture the other side does not show', () => {
+    expect(viewLimits(null, hd)).toEqual({ active: false })
+  })
+
+  it('sends a camera shown as a thumbnail small, light and at 15 fps', () => {
+    expect(viewLimits({ width: 320, height: 180 }, hd, 'cover')).toEqual({
+      scaleResolutionDownBy: 6,
+      maxBitrate: 150_000,
+      maxFramerate: 15,
+    })
+  })
+
+  it('fills a tile of another shape: the camera is cropped, so the side that is cut decides', () => {
+    // A tall tile of 360×640 shows a 1920×1080 camera by its height: it needs all 640 of it
+    expect(viewLimits({ width: 360, height: 640 }, hd, 'cover')).toEqual({
+      scaleResolutionDownBy: 1.5,
+      maxBitrate: 1_500_000,
+    })
+  })
+
+  it('fits a screen whole in its tile: the side that fits decides, and the bitrate is left to the screen', () => {
+    // 2560 wide in 960: scaled by 8/3, to 960×540
+    const limits = viewLimits({ width: 960, height: 960 }, { width: 2560, height: 1440 }, 'contain')
+    expect(Object.keys(limits)).toEqual(['scaleResolutionDownBy'])
+    expect(limits.scaleResolutionDownBy).toBeCloseTo(8 / 3)
+  })
+
+  it('sends a picture shown at full size as it is', () => {
+    expect(viewLimits({ width: 3840, height: 2160 }, { width: 3840, height: 2160 }, 'cover')).toBeNull()
+    expect(viewLimits({ width: 1920, height: 1080 }, hd, 'cover')).toEqual({
+      scaleResolutionDownBy: 1,
+      maxBitrate: 3_000_000,
+    })
+  })
+
+  it('limits nothing when the size of either side is not known', () => {
+    expect(viewLimits({ width: 320, height: 180 }, {}, 'cover')).toBeNull()
+    expect(viewLimits({ width: 0, height: 180 }, hd, 'cover')).toBeNull()
+  })
+})
+
+describe('stricterLimits', () => {
+  it('keeps the smaller bitrate and frame rate, the bigger scale-down, and the priority of the first', () => {
+    expect(
+      stricterLimits(
+        { maxBitrate: 400_000, scaleResolutionDownBy: 3, priority: 'low' },
+        { maxBitrate: 150_000, maxFramerate: 15, scaleResolutionDownBy: 2 }
+      )
+    ).toEqual({ maxBitrate: 150_000, maxFramerate: 15, scaleResolutionDownBy: 3, priority: 'low' })
+  })
+
+  it('pauses if either says so, and returns either one when the other is empty', () => {
+    expect(stricterLimits({ maxBitrate: 1 }, { active: false })).toEqual({ maxBitrate: 1, active: false })
+    expect(stricterLimits(null, { maxBitrate: 2 })).toEqual({ maxBitrate: 2 })
+    const base = { maxBitrate: 3 }
+    expect(stricterLimits(base, null)).toBe(base)
+  })
+
+  it('takes the limit of the second when the first has none', () => {
+    expect(stricterLimits({ maxBitrate: 5 }, { maxFramerate: 15, scaleResolutionDownBy: 2 })).toEqual({
+      maxBitrate: 5,
+      maxFramerate: 15,
+      scaleResolutionDownBy: 2,
+    })
+  })
+})
+
+describe('applySendLimits — pausing', () => {
+  it('pauses the picture and sends it again', async () => {
+    let params = { encodings: [{ active: true }] }
+    const sender = { getParameters: () => structuredClone(params), setParameters: async (p) => (params = p) }
+    await applySendLimits(sender, { active: false })
+    expect(params.encodings[0].active).toBe(false)
+    await applySendLimits(sender, { maxBitrate: 1 })
+    expect(params.encodings[0]).toEqual({ active: true, maxBitrate: 1 })
   })
 })
