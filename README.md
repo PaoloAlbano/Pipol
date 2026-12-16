@@ -28,6 +28,17 @@
 
 Everybody in a call connects to everybody else (a full mesh): there is no media server. Camera and microphone controls, screen sharing and the layout switch are in the call bar; on a phone, the microphone and camera buttons are under the video.
 
+**How many people.** There is no fixed limit on a call (the relay allows up to 100 people in a room). What limits it is the mesh: each person has one connection, and one encoding of their picture, per other person. Since each picture is sent no bigger than it is shown and is paused for whoever does not see it (see *Sending what is shown* below), most of them are light thumbnails or not sent at all, while the voice always flows. As a rough guide:
+
+| People | What to expect |
+|--------|----------------|
+| up to 4 | Fine everywhere, also at 1080p |
+| 5–8 | Fine on recent computers; phones may run warm |
+| 9–12 | Possible with the strip layout (the big tile and a few thumbnails, the rest paused); it depends on the devices and the upload |
+| more | Not practical without a media server (SFU) |
+
+Max is meant for calls of 3–4 people at most. Every connection through a TURN relay also uses the bandwidth of that server.
+
 **Video quality** (Settings → Video quality, it can be changed during a call):
 
 | Profile | Camera | What is sent |
@@ -188,7 +199,7 @@ Releases and versions (one version for the app, the relay and the auth server, m
 |------|-----------|----------------------|
 | **Browser P2P** | Browsers cannot open raw UDP or TCP connections, so peers find each other through a relay server (WebSocket) that you have to run or use. Data is still E2E encrypted; the relay only introduces peers and forwards sealed data. | Chat and calls already go straight between browsers once connected; the relay is only needed to start. |
 | **Multi-writer convergence** | Messages are merged by timestamp — concurrent writes with identical timestamps may appear in non-deterministic order. | Integrate [Autobase v6](https://github.com/holepunchto/autobase) for true causal-order convergence. |
-| **Group video (large rooms)** | WebRTC mesh means N×(N-1)/2 connections. Practical limit ≈ 4–6 peers, fewer with the Max quality, which encodes up to 4K at 60 fps once per direct connection. | Integrate a Selective Forwarding Unit (SFU) such as [LiveKit](https://livekit.io). |
+| **Group video (large rooms)** | WebRTC mesh means N×(N-1)/2 connections, and each person encodes their picture once per other person. Pictures are sent only as big as they are shown and paused when nobody sees them, which keeps calls of about 8 people workable (see [How many people](#video-calls)); beyond about 12 the connections themselves are too many. | Integrate a Selective Forwarding Unit (SFU) such as [LiveKit](https://livekit.io). |
 | **TURN is optional** | Without a configured TURN server only public STUN is used and connections behind symmetric NATs may fail. | See [TURN server](#turn-server-calls-behind-strict-nats-and-firewalls). |
 | **OPFS availability** | OPFS requires HTTPS or localhost and is not available in all browsers. Falls back to RAM with a console warning. | Show a persistent UI warning if persistence is unavailable. |
 | **Key storage** | Identity keypair is stored in `localStorage`. | Encrypt with a user passphrase via Web Crypto (`SubtleCrypto` + AES-GCM). |
