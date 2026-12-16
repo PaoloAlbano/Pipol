@@ -4,7 +4,7 @@
  * so it is one). The fallback through a TURN relay is covered by the unit tests, which can fake the route.
  */
 import { test, expect } from '@playwright/test'
-import { joinQuickRoom, startCall, joinCall } from './helpers.js'
+import { joinQuickRoom, startCall, joinCall, closeContexts } from './helpers.js'
 
 const QUALITY_KEY = 'p2p-chat:video-quality'
 const DATA_USAGE_KEY = 'p2p-chat:data-usage'
@@ -64,10 +64,9 @@ test.describe('Video quality', () => {
     const { contexts, pageA, pageB } = await call(browser, 'max')
     try {
       for (const page of [pageA, pageB]) {
+        // Only the frame rate: the bitrate and the size also follow how big the other side shows the camera, which
+        // arrives a moment later (the limits of "max" itself are in the unit tests)
         await expect.poll(() => page.evaluate(cameraEncoding), { timeout: 30000 }).toMatchObject({ maxFramerate: 60 })
-        const encoding = await page.evaluate(cameraEncoding)
-        expect(encoding.maxBitrate).toBeGreaterThanOrEqual(6_000_000)
-        expect(encoding.scaleResolutionDownBy).toBe(1)
       }
       // The picture arrives
       const video = pageA.locator('.video-tile:not(:has-text("(you)")) video').first()
@@ -212,7 +211,7 @@ test.describe('Video quality', () => {
         .toBeGreaterThan(1)
       expect((await pageA.evaluate(cameraEncoding)).active).not.toBe(false)
     } finally {
-      await Promise.all(contexts.map((c) => c.close()))
+      await closeContexts(contexts)
     }
   })
 })

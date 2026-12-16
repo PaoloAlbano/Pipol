@@ -23,6 +23,8 @@ const NEED_VIDEO_PLAYBACK = [
   '**/call-setup.test.js',
   '**/hand-reactions.test.js',
   '**/call-shortcuts.test.js',
+  '**/call-reload.test.js',
+  '**/rename.test.js',
 ]
 // Pictures to compare with are only kept for Chromium on macOS
 const VISUAL = ['**/visual.test.js']
