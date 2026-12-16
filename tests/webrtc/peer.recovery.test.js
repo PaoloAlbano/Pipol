@@ -478,9 +478,14 @@ describe('WebRTCPeer — what the camera sends', () => {
     const { peer, pc } = await establishedPeer({ quality: 'max', videoSettings: { width: 1920, height: 1080 } })
     expect(camera(pc).params.encodings[0].maxFramerate).toBe(60)
 
-    await peer.addScreenStream(stream(track('video')))
+    await peer.addScreenStream(stream(track('video', { width: 2560, height: 1440 })))
     await advance(QUALITY_POLL_MS * 2)
-    expect(pc.senders[2].params.encodings[0]).toEqual({ priority: 'high', networkPriority: 'high' })
+    expect(pc.senders[2].params.encodings[0]).toEqual({
+      maxBitrate: 8_000_000,
+      scaleResolutionDownBy: 1,
+      priority: 'high',
+      networkPriority: 'high',
+    })
     expect(camera(pc).params.encodings[0]).toEqual({
       maxBitrate: 400_000,
       scaleResolutionDownBy: 3,
@@ -492,6 +497,22 @@ describe('WebRTCPeer — what the camera sends', () => {
     await advance(0)
     expect(camera(pc).params.encodings[0]).toMatchObject({ maxFramerate: 60, scaleResolutionDownBy: 1 })
     expect(camera(pc).params.encodings[0].priority).toBeUndefined()
+  })
+
+  it('brings a 2K screen down to 1080p when the connection moves to a TURN relay, and back up', async () => {
+    const { peer, pc } = await establishedPeer({ quality: 'max' })
+    await peer.addScreenStream(stream(track('video', { width: 2560, height: 1440 })))
+    await advance(QUALITY_POLL_MS)
+    expect(pc.senders[2].params.encodings[0].scaleResolutionDownBy).toBe(1)
+
+    pc.route = { local: 'relay', remote: 'host' }
+    await advance(QUALITY_POLL_MS)
+    expect(pc.senders[2].params.encodings[0].scaleResolutionDownBy).toBeCloseTo(4 / 3)
+    expect(pc.senders[2].params.encodings[0].maxBitrate).toBeUndefined()
+
+    pc.route = { local: 'host', remote: 'host' }
+    await advance(QUALITY_POLL_MS)
+    expect(pc.senders[2].params.encodings[0].scaleResolutionDownBy).toBe(1)
   })
 
   it('changes with the profile during the call', async () => {

@@ -24,6 +24,10 @@ export const SAVER_AUDIO = { maxBitrate: 24_000 }
  * picture with text needs about 1 Mbps to arrive crisp; less and it arrives blurred). Movement is jerky.
  */
 export const SAVER_SCREEN = { maxBitrate: 1_200_000, maxFramerate: 5 }
+/** A shared screen is captured up to 2K; it is sent at that size only with "max" on a direct connection. */
+export const SCREEN_DIRECT_MAX = { maxBitrate: 8_000_000 }
+/** Otherwise its short side is brought down to this (1080p). */
+export const SCREEN_SHORT_SIDE = 1080
 /**
  * The camera of somebody sharing a screen: the others see it as a thumbnail next to the screen, and the two share the
  * bandwidth of the connection, so the camera gives way.
@@ -94,9 +98,19 @@ export function audioSendLimits(mode) {
   return mode === SAVER ? { ...SAVER_AUDIO } : null
 }
 
-/** Limits of the screen-share sender for a data mode: it always comes first, ahead of the camera. */
-export function screenSendLimits(mode) {
-  return mode === SAVER ? { ...SAVER_SCREEN, ...FIRST } : { ...FIRST }
+/**
+ * Limits of the screen-share sender: it always comes first, ahead of the camera. Sent as captured (up to 2K) only with
+ * the "max" profile on a direct connection; otherwise at 1080p at most.
+ * @param {string} mode  'normal' | 'saver'
+ * @param {string} [profile]  The video quality profile
+ * @param {'direct'|'relayed'|'unknown'} [route]
+ * @param {{ width?: number, height?: number }} [captured]  Size of the captured screen
+ */
+export function screenSendLimits(mode, profile, route = 'unknown', captured = {}) {
+  const scaled = { scaleResolutionDownBy: scaleTo(captured, SCREEN_SHORT_SIDE) }
+  if (mode === SAVER) return { ...SAVER_SCREEN, ...scaled, ...FIRST }
+  if (profile === MAX_PROFILE && route === 'direct') return { ...SCREEN_DIRECT_MAX, scaleResolutionDownBy: 1, ...FIRST }
+  return { ...scaled, ...FIRST }
 }
 
 /**

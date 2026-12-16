@@ -35,7 +35,7 @@ Everybody in a call connects to everybody else (a full mesh): there is no media 
 | 480p | 640×480, about 20 fps | the browser decides |
 | 720p | 1280×720, about 20 fps | the browser decides |
 | 1080p (default) | 1920×1080, about 20 fps | the browser decides |
-| Max | the biggest picture the camera has, up to 4K, at 60 fps | up to 60 fps on a **direct** connection; through a TURN relay that connection goes down to 1080p at 25 fps |
+| Max | the biggest picture the camera has, up to 4K, at 60 fps | up to 60 fps on a **direct** connection, and a shared screen up to 2K; through a TURN relay that connection goes down to 1080p, the camera at 25 fps |
 
 Max encodes the video once per direct connection, so it needs a powerful device when several people are in the call.
 
@@ -43,11 +43,11 @@ Max encodes the video once per direct connection, so it needs a powerful device 
 
 | Setting | What is sent |
 |---------|--------------|
-| Auto (default) | Saver when the browser reports that you want to save data (the system's data saver) or a very slow network (2G), Normal otherwise. Chromium browsers report it; elsewhere Auto is Normal |
+| Auto (default) | Saver when the browser reports that you want to save data (the system's data saver is on) or that the connection is very slow, Normal otherwise. Chromium browsers report it; elsewhere Auto is Normal |
 | Saver | Whatever the video quality: the camera at about 360p, 15 fps and 250 kbps, the voice at 24 kbps, a shared screen at 5 fps and 1.2 Mbps (enough for text to stay sharp). About a tenth of what a browser sends by default, per person in the call |
 | Normal | What the video quality allows |
 
-While you share a screen, it comes first: the browser keeps its text sharp rather than its motion smooth, and your camera, which the others see as a thumbnail next to it, goes down to about 360p and 400 kbps so the screen gets the bandwidth.
+A shared screen is sent at up to 1080p and 30 fps, and up to 2K (2560×1440) with Max on a direct connection. While you share a screen, it comes first: the browser keeps its text sharp rather than its motion smooth, and your camera, which the others see as a thumbnail next to it, goes down to about 360p and 400 kbps so the screen gets the bandwidth.
 
 **Starting a call.** *Start call* (and *Join*, when somebody else started one) first asks what to start with: the microphone and the camera, each on or off, remembered for the next time. What is left off is not asked of the browser, so a call with the camera off is an audio call, and the others see your avatar. During the call, the camera and microphone buttons turn on what you left off.
 

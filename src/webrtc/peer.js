@@ -552,7 +552,8 @@ export class WebRTCPeer extends EventTarget {
     if (this._closed || !this._pc) return
 
     let route = 'unknown'
-    if (this._watchesRoute() && this._senders.video?.track && this._pc.connectionState === 'connected') {
+    const sends = this._senders.video?.track || this._senders.screen?.track
+    if (this._watchesRoute() && sends && this._pc.connectionState === 'connected') {
       const stats = await this.getConnectionStats().catch(() => null)
       if (this._closed) return
       if (stats) route = stats.relayed ? 'relayed' : 'direct'
@@ -562,7 +563,7 @@ export class WebRTCPeer extends EventTarget {
       video: (track) =>
         sendLimits(this._quality, route, track.getSettings?.() ?? {}, this._dataMode, Boolean(this._senders.screen)),
       audio: () => audioSendLimits(this._dataMode),
-      screen: () => screenSendLimits(this._dataMode),
+      screen: (track) => screenSendLimits(this._dataMode, this._quality, route, track.getSettings?.() ?? {}),
     }
     for (const kind of ['video', 'audio', 'screen']) {
       const sender = this._senders[kind]
@@ -575,9 +576,9 @@ export class WebRTCPeer extends EventTarget {
     }
   }
 
-  /** Only the "max" profile depends on the route (and the saver mode, or sharing a screen, overrides it). */
+  /** Only the "max" profile depends on the route, for the camera and a shared screen (the saver mode overrides it). */
   _watchesRoute() {
-    return this._quality === MAX_PROFILE && this._dataMode !== SAVER && !this._senders.screen
+    return this._quality === MAX_PROFILE && this._dataMode !== SAVER
   }
 
   /** The route can change during a call, so with the "max" profile it is looked at now and then. */

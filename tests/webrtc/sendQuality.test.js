@@ -135,9 +135,34 @@ describe('the saver data mode', () => {
 })
 
 describe('sharing a screen', () => {
-  it('serves the screen first, in every data mode, without limiting it otherwise', () => {
-    expect(screenSendLimits('normal')).toEqual({ priority: 'high', networkPriority: 'high' })
-    expect(screenSendLimits('saver')).toMatchObject({ priority: 'high', networkPriority: 'high' })
+  const qhd = { width: 2560, height: 1440 }
+  const first = { priority: 'high', networkPriority: 'high' }
+
+  it('sends a screen at up to 2K with "max" on a direct connection', () => {
+    expect(screenSendLimits('normal', MAX_PROFILE, 'direct', qhd)).toEqual({
+      maxBitrate: 8_000_000,
+      scaleResolutionDownBy: 1,
+      ...first,
+    })
+  })
+
+  it('brings a screen down to 1080p otherwise: other profiles, TURN, a route not measured yet', () => {
+    for (const [profile, route] of [
+      ['1080p', 'direct'],
+      [MAX_PROFILE, 'relayed'],
+      [MAX_PROFILE, 'unknown'],
+    ]) {
+      expect(screenSendLimits('normal', profile, route, qhd)).toEqual({ scaleResolutionDownBy: 4 / 3, ...first })
+    }
+    expect(screenSendLimits('normal', '1080p', 'direct', { width: 1920, height: 1080 }).scaleResolutionDownBy).toBe(1)
+  })
+
+  it('serves the screen first in every data mode, at 1080p at most in the saver mode', () => {
+    expect(screenSendLimits('saver', MAX_PROFILE, 'direct', qhd)).toMatchObject({
+      scaleResolutionDownBy: 4 / 3,
+      ...first,
+    })
+    expect(screenSendLimits('normal')).toEqual({ scaleResolutionDownBy: 1, ...first })
   })
 
   it('makes the camera of whoever shares give way: a thumbnail at 400 kbps, served last', () => {

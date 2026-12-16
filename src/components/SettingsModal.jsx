@@ -42,7 +42,7 @@ const QUALITIES = [
 ]
 
 const DATA_USAGES = [
-  { value: 'auto', label: 'Auto', desc: 'Saver with data saver on or on 2G' },
+  { value: 'auto', label: 'Auto', desc: 'Saver on a very slow connection' },
   { value: 'saver', label: 'Saver', desc: 'About a tenth of the data' },
   { value: 'normal', label: 'Normal', desc: 'As the video quality allows' },
 ]
@@ -248,8 +248,9 @@ export default function SettingsModal({
             </div>
             {quality === 'max' && (
               <p className="settings-hint">
-                The best picture your camera has, at 60 fps, on direct connections only. Through a TURN relay each
-                connection goes down to 1080p at 25 fps. It needs a powerful device.
+                The best picture your camera has, at 60 fps, and a shared screen up to 2K, on direct connections only.
+                Through a TURN relay each connection goes down to 1080p (the camera at 25 fps). It needs a powerful
+                device.
               </p>
             )}
           </div>
