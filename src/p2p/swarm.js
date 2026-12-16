@@ -31,6 +31,7 @@
  */
 
 import b4a from 'b4a'
+import { randomBytes } from 'hypercore-crypto'
 import { CALL_REACTIONS } from '../webrtc/callReactions.js'
 import { getIdentity, getRelayUrl } from './storage.js'
 import { DEFAULT_ICE_SERVERS, resolveIceConfig, chatIceConfig } from '../webrtc/ice.js'
@@ -109,8 +110,12 @@ export class RoomSwarm extends EventTarget {
     super()
     this.roomCode = roomCode
     this.messageCoreKey = opts.messageCoreKey || null
-    this.peers = new Map() // peerId → { id, username, messageCoreKey, pc, dc, sendControl }
+    this.peers = new Map() // peerId → { id, username, messageCoreKey, pc, dc, sendControl, session }
     this.mode = 'webrtc'
+    // This page: a reload comes back with the same identity (the same peer id) but another session, and the others
+    // must treat it as somebody who left and came back (see HELLO)
+    this._session = b4a.toString(randomBytes(12), 'hex')
+    this._onPageHide = () => this._sayLeaving()
 
     // Encryption of everything sent through the relay; without a cipher nothing is sent there
     this._relayRoom = opts.relayKey ? roomCode : null // room name as the relay sees it
@@ -166,6 +171,8 @@ export class RoomSwarm extends EventTarget {
   async join() {
     this._identity = getIdentity()
     this._localPeerId = b4a.toString(this._identity.publicKey, 'hex')
+    // Closing or reloading the page is leaving on purpose: the others are told at once, not after the relay's wait
+    globalThis.addEventListener?.('pagehide', this._onPageHide)
 
     return new Promise((resolve, reject) => {
       const url = signalUrl(this._relayUrl)
@@ -478,6 +485,7 @@ export class RoomSwarm extends EventTarget {
         publicKey: this._localPeerId,
         messageCoreKey: this.messageCoreKey,
         fingerprint: localFingerprint,
+        session: this._session,
       })
     })
 
@@ -525,6 +533,17 @@ export class RoomSwarm extends EventTarget {
             return
           }
           console.info('[swarm] DTLS fingerprint verified for', remoteId.slice(0, 16) + '…')
+        }
+
+        // The same person on a new page (they reloaded it, with the same identity): for the app that is somebody who
+        // left and came back, so that a call is not kept on a connection that no longer exists
+        if (typeof msg.session === 'string' && msg.session.length <= 64) {
+          if (peer.session && peer.session !== msg.session && peer._joinedFired) {
+            console.info('[swarm] peer', remoteId.slice(0, 16) + '… came back on a new page')
+            peer._joinedFired = false
+            this.dispatchEvent(new CustomEvent('peer-left', { detail: { id: remoteId } }))
+          }
+          peer.session = msg.session
         }
 
         this.peers.set(remoteId, peer)
@@ -779,6 +798,7 @@ export class RoomSwarm extends EventTarget {
       publicKey: this._localPeerId,
       messageCoreKey: this.messageCoreKey,
       fingerprint: null, // no DTLS for WS-relay path — fingerprint check skipped when null
+      session: this._session,
     })
   }
 
@@ -872,12 +892,18 @@ export class RoomSwarm extends EventTarget {
     this.messageCoreKey = key
   }
 
+  /** Tells the relay we leave on purpose: it tells the room at once, instead of waiting for us to come back. */
+  _sayLeaving() {
+    if (this._ws?.readyState === WebSocket.OPEN) this._ws.send(JSON.stringify({ type: 'leave' }))
+  }
+
   async leave() {
     this._leaving = true
     this._outbox = []
     clearTimeout(this._wsReconnectTimer)
+    globalThis.removeEventListener?.('pagehide', this._onPageHide)
     // Said before closing: the relay gives a connection that just drops time to come back before telling the room
-    if (this._ws?.readyState === WebSocket.OPEN) this._ws.send(JSON.stringify({ type: 'leave' }))
+    this._sayLeaving()
     this._ws?.close()
     for (const peer of this.peers.values()) {
       peer.dc?.close()
