@@ -83,8 +83,21 @@ async function confirmCallSetup(page, { camera = true, microphone = true, confir
 }
 
 /**
+ * The browser for a test whose pages are reloaded or hidden. Firefox fails to close such a context (an error inside its
+ * session store, "_maybeDontRestoreTabs") and is left broken, so the next test dies at once: there the test gets a
+ * Firefox of its own, closed whole by `done`. Elsewhere it is the shared browser.
+ * @param {{ browser: import('@playwright/test').Browser, browserName: 'chromium'|'firefox'|'webkit',
+ *   playwright: typeof import('@playwright/test'), launchOptions: object }} fixtures
+ */
+export async function browserForReloadedPages({ browser, browserName, playwright, launchOptions }) {
+  if (browserName !== 'firefox') return { browser, done: async () => {} }
+  const own = await playwright[browserName].launch(launchOptions)
+  return { browser: own, done: () => own.close() }
+}
+
+/**
  * Close the browser contexts of a test. Firefox sometimes fails to close a context whose page was reloaded or hidden
- * (an error inside its session store, "_maybeDontRestoreTabs"): that is not the app, so it does not fail the test.
+ * (see browserForReloadedPages): that is not the app, so it does not fail the test.
  * @param {import('@playwright/test').BrowserContext[]} contexts
  */
 export async function closeContexts(contexts) {
