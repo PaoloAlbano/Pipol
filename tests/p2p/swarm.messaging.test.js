@@ -738,6 +738,20 @@ describe('RoomSwarm two-peer — REACTION', () => {
   })
 })
 
+describe('RoomSwarm two-peer — MSG_PIN', () => {
+  it('dispatches msg-pin on the other peer with the signed fields and the channel', () => {
+    const { swarmA, swarmB } = makeConnectedPair()
+    const received = collect(swarmB, 'msg-pin')
+    const op = { messageId: 'm', messageAuthor: 'b'.repeat(64), pinned: true, at: 5, publicKey: 'a', sig: 's' }
+    swarmA.sendToAll({ type: 'MSG_PIN', ...op, channelName: 'generale' })
+    swarmA.sendToAll({ type: 'MSG_PIN', ...op }) // a quick room has no channel
+    expect(received).toEqual([
+      { peerId: PEER_A, ...op, channelName: 'generale' },
+      { peerId: PEER_A, ...op, channelName: null },
+    ])
+  })
+})
+
 // ── MSG_EDIT dispatch ──────────────────────────────────────────────────────
 
 describe('RoomSwarm two-peer — MSG_EDIT', () => {

@@ -108,6 +108,11 @@ class FakePC {
   close() {
     this.closed = true
   }
+  /** Moves ICE to a state, as the browser does (without touching connectionState). */
+  setIceState(state) {
+    this.iceConnectionState = state
+    this.listeners.get('iceconnectionstatechange')?.forEach((fn) => fn())
+  }
   /** Moves the connection to a state, as the browser does. */
   setState(state) {
     this.connectionState = state
@@ -873,6 +878,33 @@ describe('WebRTCPeer — status', () => {
     pcs[0].setState('connected')
     expect(peer.status).toBe('connected')
     expect(seen).toEqual(['connected'])
+  })
+
+  it('is "connected" when ICE connects although connectionState stays behind (WebKit), and is not timed out', async () => {
+    const peer = new WebRTCPeer('p', true, stream(track('audio'), track('video')), null, true, undefined, {
+      quality: '1080p',
+    })
+    const closed = []
+    peer.addEventListener('closed', (e) => closed.push(e.detail))
+    await peer.init()
+    await peer.handleAnswer({ type: 'answer', sdp: 'a' })
+    pcs[0].setState('connecting')
+    pcs[0].setIceState('checking')
+    expect(peer.status).toBe('connecting')
+
+    pcs[0].setIceState('connected')
+    expect(peer.status).toBe('connected')
+    await advance(CONNECT_TIMEOUT_MS)
+    expect(peer.status).toBe('connected')
+    expect(closed).toEqual([])
+  })
+
+  it('leaves a later drop of ICE to connectionState, once it has connected', async () => {
+    const { peer, pc } = await establishedPeer()
+    pc.setState('connecting')
+    expect(peer.status).toBe('reconnecting')
+    pc.setIceState('completed')
+    expect(peer.status).toBe('reconnecting')
   })
 
   it('is "reconnecting" while a connection that worked is being recovered, then "connected" again', async () => {

@@ -4,7 +4,7 @@
  * Uses two Chromium contexts connected through the local relay.
  */
 import { test, expect } from '@playwright/test'
-import { joinQuickRoom, sendMessage, waitForMessage } from './helpers.js'
+import { joinQuickRoom, loginAsGuest, sendMessage, waitForMessage } from './helpers.js'
 import { createReadStream } from 'fs'
 import { writeFile } from 'fs/promises'
 import { tmpdir } from 'os'
@@ -46,10 +46,7 @@ test.describe('Edit message', () => {
     const pageB = await ctxB.newPage()
 
     try {
-      await Promise.all([
-        joinQuickRoom(pageA, room, 'alice-edit'),
-        joinQuickRoom(pageB, room, 'bob-edit'),
-      ])
+      await Promise.all([joinQuickRoom(pageA, room, 'alice-edit'), joinQuickRoom(pageB, room, 'bob-edit')])
       await pageA.waitForTimeout(2000)
 
       // Alice sends original message
@@ -91,10 +88,7 @@ test.describe('Delete message', () => {
     const pageB = await ctxB.newPage()
 
     try {
-      await Promise.all([
-        joinQuickRoom(pageA, room, 'alice-del'),
-        joinQuickRoom(pageB, room, 'bob-del'),
-      ])
+      await Promise.all([joinQuickRoom(pageA, room, 'alice-del'), joinQuickRoom(pageB, room, 'bob-del')])
       await pageA.waitForTimeout(2000)
 
       await sendMessage(pageA, 'message to delete')
@@ -130,10 +124,7 @@ test.describe('Reactions', () => {
     const pageB = await ctxB.newPage()
 
     try {
-      await Promise.all([
-        joinQuickRoom(pageA, room, 'alice-react'),
-        joinQuickRoom(pageB, room, 'bob-react'),
-      ])
+      await Promise.all([joinQuickRoom(pageA, room, 'alice-react'), joinQuickRoom(pageB, room, 'bob-react')])
       await pageA.waitForTimeout(2000)
 
       // Bob sends a message; Alice will react to it
@@ -180,10 +171,7 @@ test.describe('File send', () => {
     const pageB = await ctxB.newPage()
 
     try {
-      await Promise.all([
-        joinQuickRoom(pageA, room, 'alice-file'),
-        joinQuickRoom(pageB, room, 'bob-file'),
-      ])
+      await Promise.all([joinQuickRoom(pageA, room, 'alice-file'), joinQuickRoom(pageB, room, 'bob-file')])
       // Wait longer for WebRTC data channel to be fully established
       await pageA.waitForTimeout(4000)
 
@@ -206,6 +194,70 @@ test.describe('File send', () => {
     } finally {
       await ctxA.close()
       await ctxB.close()
+    }
+  })
+})
+
+// ── Pinned messages ───────────────────────────────────────────────────────────
+
+test.describe('Pinned messages', () => {
+  test('a message pinned by peer B is pinned for peer A too, and A can unpin it', async ({ browser }) => {
+    const room = roomCode('pin')
+    const ctxA = await browser.newContext()
+    const ctxB = await browser.newContext()
+    const pageA = await ctxA.newPage()
+    const pageB = await ctxB.newPage()
+
+    try {
+      await Promise.all([joinQuickRoom(pageA, room, 'alice-pin'), joinQuickRoom(pageB, room, 'bob-pin')])
+      await pageA.waitForTimeout(2000)
+      await sendMessage(pageA, 'meeting at noon')
+      await waitForMessage(pageB, 'meeting at noon', 20000)
+
+      // Bob pins Alice's message
+      await openMessageMenu(pageB, 'meeting at noon')
+      await pageB.getByRole('menuitem', { name: '📌 Pin' }).click()
+      await expect(pageA.getByRole('button', { name: '📌 1 pinned' })).toBeVisible({ timeout: 15000 })
+      await pageA.getByRole('button', { name: '📌 1 pinned' }).click()
+      await expect(pageA.locator('.pinned-bar__text')).toHaveText('meeting at noon')
+
+      // Alice unpins it from the list: gone for Bob too
+      await pageA.getByRole('button', { name: 'Unpin' }).click()
+      await expect(pageB.getByRole('button', { name: /pinned/ })).toHaveCount(0, { timeout: 15000 })
+    } finally {
+      await ctxA.close()
+      await ctxB.close()
+    }
+  })
+})
+
+// ── Drafts ────────────────────────────────────────────────────────────────────
+
+test.describe('Drafts', () => {
+  test('what was typed and not sent is still there after a reload, and goes once sent', async ({ browser }) => {
+    const room = roomCode('draft')
+    const ctx = await browser.newContext()
+    const page = await ctx.newPage()
+
+    try {
+      await joinQuickRoom(page, room, 'alice-draft')
+      const input = page.locator('[data-placeholder]')
+      await input.click()
+      await page.keyboard.type('half a thought')
+
+      // A guest signs in again after a reload
+      await page.reload()
+      await loginAsGuest(page, 'alice-draft')
+      await expect(page.locator('[data-placeholder]')).toHaveText('half a thought', { timeout: 15000 })
+
+      await page.locator('[data-placeholder]').click()
+      await page.keyboard.press('Enter')
+      await waitForMessage(page, 'half a thought')
+      await page.reload()
+      await loginAsGuest(page, 'alice-draft')
+      await expect(page.locator('[data-placeholder]')).toHaveText('', { timeout: 15000 })
+    } finally {
+      await ctx.close()
     }
   })
 })

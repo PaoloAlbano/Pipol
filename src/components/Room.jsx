@@ -463,9 +463,10 @@ export default function Room({
       if (!dmPeerPublicKey || !identity?.secretKey) return
       const message = decryptDM(nonce, ciphertext, identity.secretKey, dmPeerPublicKey)
       if (!message) return
-      // Edits, deletions and reactions of a DM travel inside the encrypted payload too
+      // Edits, deletions, pins and reactions of a DM travel inside the encrypted payload too
       if (message.op === 'edit') msgStore.receiveEdit(message)
       else if (message.op === 'delete') msgStore.receiveDelete(message)
+      else if (message.op === 'pin') msgStore.receivePin(message)
       else if (message.op === 'reaction') applyReaction(message)
       else msgStore.receiveMessage(message)
     }
@@ -540,6 +541,11 @@ export default function Room({
       if (channelName && e.detail.channelName !== channelName) return
       msgStore.receiveDelete(e.detail)
     }
+    function onMsgPin(e) {
+      if (isDM) return
+      if (channelName && e.detail.channelName !== channelName) return
+      msgStore.receivePin(e.detail)
+    }
     function onTyping(e) {
       const { peerId, username, stopped, channelName: typingChannel } = e.detail
       // For channel rooms: ignore typing events from other channels
@@ -591,6 +597,7 @@ export default function Room({
     swarm.addEventListener('reaction', onReaction)
     swarm.addEventListener('msg-edit', onMsgEdit)
     swarm.addEventListener('msg-delete', onMsgDelete)
+    swarm.addEventListener('msg-pin', onMsgPin)
     swarm.addEventListener('file-meta', onFileMeta)
     swarm.addEventListener('file-chunk', onFileChunk)
 
@@ -617,6 +624,7 @@ export default function Room({
       swarm.removeEventListener('reaction', onReaction)
       swarm.removeEventListener('msg-edit', onMsgEdit)
       swarm.removeEventListener('msg-delete', onMsgDelete)
+      swarm.removeEventListener('msg-pin', onMsgPin)
       swarm.removeEventListener('file-meta', onFileMeta)
       swarm.removeEventListener('file-chunk', onFileChunk)
     }
@@ -1337,7 +1345,7 @@ export default function Room({
     [identity, isDM, channelName, roomCode, onMessageSent]
   )
 
-  // Sends a signed operation (edit, delete, reaction): in a DM inside the encrypted DM payload, so nobody else
+  // Sends a signed operation (edit, delete, reaction, pin): in a DM inside the encrypted DM payload, so nobody else
   // in the workspace sees it, otherwise to the whole channel.
   const sendOperation = useCallback(
     (type, op) => {
@@ -1346,7 +1354,7 @@ export default function Room({
         const { nonce, ciphertext } = encryptDM({ ...op, op: type }, identity.secretKey, dmPeerPublicKey)
         swarmRef.current?.sendToAll({ type: 'DM', to: dmPeerPubkeyHex, nonce, ciphertext })
       } else {
-        const wire = { edit: 'MSG_EDIT', delete: 'MSG_DELETE', reaction: 'REACTION' }[type]
+        const wire = { edit: 'MSG_EDIT', delete: 'MSG_DELETE', reaction: 'REACTION', pin: 'MSG_PIN' }[type]
         swarmRef.current?.sendToAll({ type: wire, ...op, channelName: channelName ?? roomCode })
       }
     },
@@ -1366,6 +1374,14 @@ export default function Room({
     (originalId) => {
       const op = msgStoreRef.current?.createDelete(originalId)
       if (op) sendOperation('delete', op)
+    },
+    [sendOperation]
+  )
+
+  const handlePin = useCallback(
+    (message, pinned) => {
+      // A message on screen comes from the store, so the store is there
+      sendOperation('pin', msgStoreRef.current.createPin(message.id, message.publicKey, pinned))
     },
     [sendOperation]
   )
@@ -1933,6 +1949,7 @@ export default function Room({
               onReact={handleReaction}
               onEdit={handleEditMessage}
               onDelete={handleDeleteMessage}
+              onPin={handlePin}
               onOpenThread={setActiveThread}
             />
             <ChatInput
@@ -1940,6 +1957,7 @@ export default function Room({
               onTyping={handleTypingNotification}
               peers={peers}
               onSendFile={handleSendFile}
+              draftKey={roomCode}
             />
           </>
         )}

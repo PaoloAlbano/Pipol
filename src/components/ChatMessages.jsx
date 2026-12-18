@@ -16,6 +16,7 @@ import '../styles/chat.css'
  * @param {function} [onReact]       (messageId, emoji) => void
  * @param {function} [onEdit]        (messageId, newContent) => void
  * @param {function} [onDelete]      (messageId) => void
+ * @param {function} [onPin]         (message, pinned) => void — pin or unpin a message for the whole room
  * @param {function} [onOpenThread]  (message) => void — open thread panel for a message
  */
 export default function ChatMessages({
@@ -26,6 +27,7 @@ export default function ChatMessages({
   onReact,
   onEdit,
   onDelete,
+  onPin,
   onOpenThread,
 }) {
   const bottomRef = useRef(null)
@@ -33,6 +35,10 @@ export default function ChatMessages({
   // Only root messages (no parentId) appear in the main list.
   // Reply counts are derived from messages that have a parentId.
   const rootMessages = useMemo(() => messages.filter((m) => !m.parentId), [messages])
+  const pinnedMessages = useMemo(
+    () => rootMessages.filter((m) => m.pinned).sort((a, b) => b.pinnedAt - a.pinnedAt),
+    [rootMessages]
+  )
   const replyCounts = useMemo(() => {
     const counts = new Map()
     for (const m of messages) {
@@ -57,6 +63,7 @@ export default function ChatMessages({
 
   return (
     <div className="messages-list">
+      {pinnedMessages.length > 0 && <PinnedBar messages={pinnedMessages} identity={identity} onPin={onPin} />}
       {rootMessages.map((msg) => {
         const isOwn = msg.publicKey === b4a.toString(identity.publicKey, 'hex')
         const displayName = isOwn ? identity.username : msg.username
@@ -74,6 +81,7 @@ export default function ChatMessages({
             onReact={onReact}
             onEdit={onEdit}
             onDelete={onDelete}
+            onPin={onPin}
             replyCount={replyCount}
             onOpenThread={onOpenThread}
           />
@@ -108,11 +116,70 @@ function MessageContent({ content }) {
   return <span className="message-content" dangerouslySetInnerHTML={{ __html: html }} />
 }
 
+/** A short plain-text line for a message (in the pinned list). */
+function messagePreview(msg) {
+  if (msg.type === 'image') return `🖼️ ${msg.fileName ?? 'Image'}`
+  const text = msg.content
+    .replace(/[*_~`#>]+/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+  return text.length > 80 ? `${text.slice(0, 80)}…` : text
+}
+
+/** Element id of a message in the list, to scroll to it. */
+const messageElementId = (msg) => `message-${msg.publicKey}-${msg.id}`
+
+// ── PinnedBar ─────────────────────────────────────────────────────────────────
+
+function PinnedBar({ messages, identity, onPin }) {
+  const [open, setOpen] = useState(false)
+  const myPubkey = b4a.toString(identity.publicKey, 'hex')
+  return (
+    <div className="pinned-bar">
+      <button className="pinned-bar__toggle" onClick={() => setOpen((v) => !v)} aria-expanded={open}>
+        📌 {messages.length} pinned
+      </button>
+      {open && (
+        <ul className="pinned-bar__list">
+          {messages.map((msg) => (
+            <li key={messageElementId(msg)} className="pinned-bar__item">
+              <button
+                className="pinned-bar__jump"
+                onClick={() => {
+                  document
+                    .getElementById(messageElementId(msg))
+                    ?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+                  setOpen(false)
+                }}
+              >
+                <span className="pinned-bar__sender">
+                  {msg.publicKey === myPubkey ? identity.username : msg.username}
+                </span>
+                <span className="pinned-bar__text">{messagePreview(msg)}</span>
+              </button>
+              {onPin && (
+                <button
+                  className="pinned-bar__unpin"
+                  onClick={() => onPin(msg, false)}
+                  aria-label="Unpin"
+                  title="Unpin"
+                >
+                  ✕
+                </button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  )
+}
+
 // ── MessageMenu (kebab) ───────────────────────────────────────────────────────
 
 const QUICK_EMOJIS = ['👍', '❤️', '😂', '😮', '😢', '🙏', '🔥', '👀']
 
-function MessageMenu({ messageId, replyCount, onReact, onOpenThread, onEdit, onDelete }) {
+function MessageMenu({ messageId, replyCount, onReact, onOpenThread, onEdit, onDelete, pinned, onTogglePin }) {
   const [open, setOpen] = useState(false)
   const ref = useRef(null)
 
@@ -175,6 +242,18 @@ function MessageMenu({ messageId, replyCount, onReact, onOpenThread, onEdit, onD
               💬 {replyCount > 0 ? `${replyCount} ${replyCount === 1 ? 'reply' : 'replies'}` : 'Reply in thread'}
             </button>
           )}
+          {onTogglePin && (
+            <button
+              className="message-menu__item"
+              onClick={() => {
+                onTogglePin()
+                setOpen(false)
+              }}
+              role="menuitem"
+            >
+              📌 {pinned ? 'Unpin' : 'Pin'}
+            </button>
+          )}
           {onEdit && (
             <button
               className="message-menu__item"
@@ -216,6 +295,7 @@ function MessageRow({
   onReact,
   onEdit,
   onDelete,
+  onPin,
   replyCount = 0,
   onOpenThread,
 }) {
@@ -274,7 +354,10 @@ function MessageRow({
   }
 
   return (
-    <div className={`message-row ${isOwn ? 'message-row--own' : 'message-row--remote'}`}>
+    <div
+      id={messageElementId(msg)}
+      className={`message-row ${isOwn ? 'message-row--own' : 'message-row--remote'}${msg.pinned ? ' message-row--pinned' : ''}`}
+    >
       <div className="message-bubble">
         {!isOwn && <span className="message-sender">{displayName}</span>}
 
@@ -326,6 +409,7 @@ function MessageRow({
         <div className="message-meta">
           <span className="message-time">{formatTime(msg.timestamp)}</span>
           {msg.edited && <span className="message-edited-label">(edited)</span>}
+          {msg.pinned && <span className="message-pinned-label">📌 Pinned</span>}
         </div>
 
         {msgReactions && msgReactions.size > 0 && (
@@ -345,7 +429,7 @@ function MessageRow({
         )}
 
         {/* Kebab menu — replaces separate edit/delete/reaction/thread buttons */}
-        {!editing && (onReact || onOpenThread || (isOwn && (onEdit || onDelete))) && (
+        {!editing && (onReact || onOpenThread || onPin || (isOwn && (onEdit || onDelete))) && (
           <MessageMenu
             messageId={msg.id}
             replyCount={replyCount}
@@ -353,6 +437,8 @@ function MessageRow({
             onOpenThread={onOpenThread && !msg.deleted ? () => onOpenThread(msg) : undefined}
             onEdit={isOwn && onEdit && !msg.deleted ? startEdit : undefined}
             onDelete={isOwn && onDelete && !msg.deleted ? () => onDelete(msg.id) : undefined}
+            pinned={Boolean(msg.pinned)}
+            onTogglePin={onPin ? () => onPin(msg, !msg.pinned) : undefined}
           />
         )}
       </div>

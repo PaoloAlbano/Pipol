@@ -14,13 +14,13 @@
 
 ## Features
 
-- **Group chat** — persistent, encrypted message history via Hypercore
+- **Group chat** — persistent, encrypted message history via Hypercore; threads, reactions, edits, **pinned messages** (anybody can pin a message for the whole channel, listed at the top) and **drafts** (what you typed and did not send stays there for each channel, on this device)
 - **Video calls** — WebRTC mesh with mute, camera toggle (the others see your avatar), screen sharing, a highlight on whoever is speaking, and Picture-in-Picture of the whole call
 - **Layouts** — adaptive grid and spotlight view that fit any screen, phones included; spotlight switches on by itself when somebody shares their screen
 - **Video quality** — 480p, 720p, 1080p, or **Max** (up to 4K at 60 fps on direct connections), see [Video calls](#video-calls)
 - **Calls that survive a change of network** — the connection restarts, or is made again, by itself when a device moves from Wi-Fi to 4G or drops; every tile says *Connecting…*, *Reconnecting…* or *Weak connection* when it is not fine
 - **E2E encrypted by design** — all traffic is encrypted end-to-end; no server can read your messages, not even the relay when it has to forward them
-- **Signed messages** — messages, edits, deletions and reactions are signed with the author's key: nobody can write as, or change the messages of, another member ([details](docs/security.md))
+- **Signed messages** — messages, edits, deletions, reactions and pins are signed with the author's key: nobody can write as, or change the messages of, another member ([details](docs/security.md))
 - **Installable PWA** — works offline, installable on desktop and mobile
 - **No account required** — identity is a local cryptographic keypair
 
@@ -114,10 +114,10 @@ The relay is a small server that introduces the peers to each other. Once two br
 | Layer | Technology | Role |
 |-------|-----------|------|
 | Signaling | **WebSocket relay** (`/signal`) | Rooms: peers join with the same room name and exchange WebRTC offers, answers and ICE candidates. A connection that drops is given a few seconds to come back before the others are told the peer left |
-| Chat and files | **WebRTC DataChannel** | Messages, edits, reactions, history sync and file transfer, directly between browsers |
+| Chat and files | **WebRTC DataChannel** | Messages, edits, reactions, pins, history sync and file transfer, directly between browsers |
 | Chat fallback | **Relay** (`relay-data`) | Used only for a peer whose DataChannel cannot open (symmetric NAT, mobile networks) |
 | Relay encryption | **NaCl secretbox** | Everything sent through the relay is sealed with a key the relay does not know ([details](docs/relay.md#what-the-relay-can-see)) |
-| Authenticity | **Ed25519 signatures** | Every message, edit, deletion and reaction is signed by its author ([details](docs/security.md)) |
+| Authenticity | **Ed25519 signatures** | Every message, edit, deletion, reaction and pin is signed by its author ([details](docs/security.md)) |
 | Local history | **IndexedDB** | Messages are kept in the browser, encrypted with a key derived from your identity |
 | Calls | **WebRTC** (`RTCPeerConnection`) | Full mesh: media never touches a server, except a TURN relay as a last resort |
 

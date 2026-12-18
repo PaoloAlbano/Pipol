@@ -1,5 +1,6 @@
 import { useState, useRef, useEffect } from 'react'
 import '../styles/chat.css'
+import { getDraft, saveDraft, clearDraft } from '../p2p/drafts.js'
 
 // Maximum message length (prevents DoS and abuse)
 const MAX_MESSAGE_LENGTH = 10000
@@ -111,7 +112,19 @@ function getMentionQuery(editor) {
   return m ? m[1] : null
 }
 
-export default function ChatInput({ onSend, onTyping, peers = [], onSendFile }) {
+/** Puts plain text (a saved draft) in the editor, one line per line: no HTML, so nothing saved is ever run. */
+function setEditorText(el, text) {
+  el.replaceChildren()
+  text.split('\n').forEach((line, i) => {
+    if (i > 0) el.appendChild(document.createElement('br'))
+    if (line) el.appendChild(document.createTextNode(line))
+  })
+}
+
+/**
+ * @param {string} [draftKey]  Where what is typed and not sent is kept (the room code); none: not kept
+ */
+export default function ChatInput({ onSend, onTyping, peers = [], onSendFile, draftKey }) {
   const [hasContent, setHasContent] = useState(false)
   const [activeFormats, setActiveFormats] = useState(new Set())
   const [mentionQuery, setMentionQuery] = useState(null) // string | null
@@ -121,6 +134,15 @@ export default function ChatInput({ onSend, onTyping, peers = [], onSendFile }) 
   const editorRef = useRef(null)
   const dropdownRef = useRef(null)
   const fileInputRef = useRef(null)
+
+  // The draft of this room comes back when the input is shown again
+  useEffect(() => {
+    const el = editorRef.current
+    const draft = getDraft(draftKey)
+    if (!el || !draft) return
+    setEditorText(el, draft)
+    setHasContent(draft.trim() !== '')
+  }, [draftKey])
 
   const mentionMatches =
     mentionQuery !== null ? peers.filter((p) => p.username?.toLowerCase().startsWith(mentionQuery.toLowerCase())) : []
@@ -174,6 +196,7 @@ export default function ChatInput({ onSend, onTyping, peers = [], onSendFile }) 
   function handleInput() {
     const el = editorRef.current
     setHasContent(!!el && el.textContent.trim() !== '')
+    if (el && draftKey) saveDraft(draftKey, editorToMarkdown(el))
     updateActiveFormats()
     onTyping?.()
     const query = getMentionQuery(el)
@@ -266,6 +289,7 @@ export default function ChatInput({ onSend, onTyping, peers = [], onSendFile }) 
     pendingImages.forEach((img) => onSendFile?.(img.file))
     setPendingImages([])
     el.innerHTML = ''
+    clearDraft(draftKey)
     setHasContent(false)
     setActiveFormats(new Set())
   }

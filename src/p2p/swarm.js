@@ -717,6 +717,22 @@ export class RoomSwarm extends EventTarget {
           })
         )
         break
+      case 'MSG_PIN':
+        this.dispatchEvent(
+          new CustomEvent('msg-pin', {
+            detail: {
+              peerId: remoteId,
+              messageId: msg.messageId,
+              messageAuthor: msg.messageAuthor,
+              pinned: msg.pinned,
+              at: msg.at,
+              publicKey: msg.publicKey,
+              sig: msg.sig,
+              channelName: msg.channelName ?? null,
+            },
+          })
+        )
+        break
       case 'FILE_META':
         this.dispatchEvent(
           new CustomEvent('file-meta', {

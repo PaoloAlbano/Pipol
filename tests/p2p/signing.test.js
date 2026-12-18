@@ -119,6 +119,7 @@ describe('operations', () => {
     edit: { originalId: 'm1', newContent: 'new', editedAt: 5 },
     delete: { originalId: 'm1' },
     reaction: { messageId: 'm1', emoji: '👍', removed: false, at: 5 },
+    pin: { messageId: 'm1', messageAuthor: toHex(bob.publicKey), pinned: true, at: 5 },
   }
 
   it.each(Object.keys(OP_FIELDS))('signs and verifies a %s', (kind) => {

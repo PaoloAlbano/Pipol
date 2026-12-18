@@ -601,3 +601,61 @@ describe('ChatInput — pasting images', () => {
     expect(screen.queryByAltText('image.png')).toBeNull()
   })
 })
+
+describe('ChatInput — drafts', () => {
+  beforeEach(() => localStorage.clear())
+
+  it('keeps what was typed and not sent, and gives it back when the room is shown again', async () => {
+    const user = userEvent.setup()
+    const { unmount } = render(<ChatInput onSend={vi.fn()} draftKey="room-1" />)
+    const editor = screen.getByRole('textbox')
+    editor.focus()
+    await user.type(editor, 'half a thought')
+    unmount()
+
+    render(<ChatInput onSend={vi.fn()} draftKey="room-1" />)
+    expect(screen.getByRole('textbox').textContent).toBe('half a thought')
+    expect(screen.getByRole('button', { name: /send/i })).not.toBeDisabled()
+  })
+
+  it('keeps a draft for each room', async () => {
+    const user = userEvent.setup()
+    const { unmount } = render(<ChatInput onSend={vi.fn()} draftKey="room-1" />)
+    screen.getByRole('textbox').focus()
+    await user.type(screen.getByRole('textbox'), 'for room one')
+    unmount()
+
+    render(<ChatInput onSend={vi.fn()} draftKey="room-2" />)
+    expect(screen.getByRole('textbox').textContent).toBe('')
+  })
+
+  it('forgets the draft once it is sent', async () => {
+    const user = userEvent.setup()
+    const onSend = vi.fn()
+    const { unmount } = render(<ChatInput onSend={onSend} draftKey="room-1" />)
+    screen.getByRole('textbox').focus()
+    await user.type(screen.getByRole('textbox'), 'sent{Enter}')
+    expect(onSend).toHaveBeenCalledWith('sent')
+    unmount()
+
+    render(<ChatInput onSend={vi.fn()} draftKey="room-1" />)
+    expect(screen.getByRole('textbox').textContent).toBe('')
+  })
+
+  it('gives a draft back as text, never as HTML', () => {
+    localStorage.setItem('p2p-chat:draft:room-1', '<img src=x onerror="alert(1)">\n\nsecond line')
+    render(<ChatInput onSend={vi.fn()} draftKey="room-1" />)
+    const editor = screen.getByRole('textbox')
+    expect(editor.querySelector('img')).toBeNull()
+    expect(editor.textContent).toBe('<img src=x onerror="alert(1)">second line')
+    expect(editor.querySelectorAll('br')).toHaveLength(2) // the empty line in the middle is kept
+  })
+
+  it('keeps nothing without a draft key (the thread panel)', async () => {
+    const user = userEvent.setup()
+    render(<ChatInput onSend={vi.fn()} />)
+    screen.getByRole('textbox').focus()
+    await user.type(screen.getByRole('textbox'), 'reply')
+    expect(Object.keys(localStorage).filter((k) => k.startsWith('p2p-chat:draft:'))).toEqual([])
+  })
+})

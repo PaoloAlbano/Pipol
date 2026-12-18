@@ -755,6 +755,94 @@ mark.mention {
   color: var(--text-faint);
 }
 
+/* ── Pinned messages ───────────────────────────────────────────────────────── */
+
+.message-pinned-label {
+  font-size: 10px;
+  color: var(--text-muted);
+}
+
+.pinned-bar {
+  position: sticky;
+  top: -16px;
+  z-index: 2;
+  margin: -16px -16px 0;
+  padding: 6px 16px;
+  background: var(--surface-2);
+  border-bottom: 1px solid var(--border);
+}
+
+.pinned-bar__toggle {
+  background: none;
+  border: none;
+  padding: 2px 0;
+  font-size: 12px;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.pinned-bar__toggle:hover {
+  color: var(--text);
+}
+
+.pinned-bar__list {
+  list-style: none;
+  margin: 4px 0 2px;
+  padding: 0;
+  max-height: 40vh;
+  overflow-y: auto;
+}
+
+.pinned-bar__item {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.pinned-bar__jump {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  gap: 8px;
+  background: none;
+  border: none;
+  border-radius: 6px;
+  padding: 6px 8px;
+  font-size: 13px;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.pinned-bar__jump:hover {
+  background: var(--surface-3);
+}
+
+.pinned-bar__sender {
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.pinned-bar__text {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--text-muted);
+}
+
+.pinned-bar__unpin {
+  background: none;
+  border: none;
+  padding: 4px 8px;
+  font-size: 12px;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.pinned-bar__unpin:hover {
+  color: var(--text);
+}
+
 /* ── Deleted message ───────────────────────────────────────────────────────── */
 
 .message-bubble--deleted {

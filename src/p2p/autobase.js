@@ -86,6 +86,9 @@ export class MessageStore {
     // author of the message. This also covers messages that live in immutable Hypercore blocks.
     this._edits = new Map()
     this._deletes = new Map()
+    // Signed pin operations, keyed `${messageId}:${messageAuthor}`: anybody in the room may pin or unpin a message,
+    // the latest operation wins
+    this._pins = new Map()
     this._verifiedBlocks = new Map() // `${id}:${sig}` → { block, msg }: the verdict for a block, reused only if identical
   }
 
@@ -103,13 +106,14 @@ export class MessageStore {
     // Load persisted messages from IndexedDB into the in-memory channel cache (our own storage: trusted)
     const persisted = await loadMessages(this.roomCode)
     for (const stored of persisted) {
-      const { edit, del, ...msg } = stored
+      const { edit, del, pin, ...msg } = stored
       if (this._has(msg.id, msg.publicKey)) continue
       if (!msg.deleted && !withinLimits(msg)) continue
       this._signOwnLegacyMessage(msg)
       this._channelMessages.push(msg)
       if (edit) this._acceptOp('edit', { ...edit, originalId: msg.id })
       if (del) this._acceptOp('delete', { ...del, originalId: msg.id })
+      if (pin) this._acceptPin({ ...pin, messageId: msg.id, messageAuthor: msg.publicKey })
     }
     console.info(`[autobase] Loaded ${persisted.length} messages from IndexedDB for room "${this.roomCode}"`)
     console.info(
@@ -159,6 +163,7 @@ export class MessageStore {
     let changed = false
     if (raw.edit) changed = this._acceptOp('edit', { ...raw.edit, originalId: raw.id }) || changed
     if (raw.del) changed = this._acceptOp('delete', { ...raw.del, originalId: raw.id }) || changed
+    if (raw.pin) changed = this._acceptPin({ ...raw.pin, messageId: raw.id, messageAuthor: raw.publicKey }) || changed
     if (changed) this._emit('messages')
   }
 
@@ -301,6 +306,12 @@ export class MessageStore {
       msg.deleted = true
       msg.content = ''
     }
+    const pin = this._pins.get(key)
+    if (pin?.pinned && !del) {
+      msg.pinned = true
+      msg.pinnedAt = pin.at
+      msg.pinnedBy = pin.publicKey
+    }
     return msg
   }
 
@@ -310,7 +321,14 @@ export class MessageStore {
     const body = ({ originalId: _id, ...rest }) => rest
     const edit = this._edits.get(key)
     const del = this._deletes.get(key)
-    return { ...msg, ...(edit ? { edit: body(edit) } : {}), ...(del ? { del: body(del) } : {}) }
+    const pin = this._pins.get(key)
+    const pinBody = pin ? { pinned: pin.pinned, at: pin.at, publicKey: pin.publicKey, sig: pin.sig } : null
+    return {
+      ...msg,
+      ...(edit ? { edit: body(edit) } : {}),
+      ...(del ? { del: body(del) } : {}),
+      ...(pinBody ? { pin: pinBody } : {}),
+    }
   }
 
   /** Read all blocks from a core into the destination array. Blocks of other peers must be signed. */
@@ -402,6 +420,39 @@ export class MessageStore {
   createDelete(originalId) {
     const op = signOp('delete', this.roomCode, { originalId }, this.identity)
     this.receiveDelete(op)
+    return op
+  }
+
+  /**
+   * Verify and store a signed pin or unpin. The newest operation for a message wins (by time, then by signer, so
+   * that every peer ends up with the same one).
+   * @returns {boolean} true if it changed what is pinned
+   */
+  _acceptPin(op) {
+    if (!verifyOp('pin', this.roomCode, op)) return false
+    const key = `${op.messageId}:${op.messageAuthor}`
+    const current = this._pins.get(key)
+    if (current && (current.at > op.at || (current.at === op.at && current.publicKey >= op.publicKey))) return false
+    this._pins.set(key, op)
+    const raw = this._channelMessages.find((m) => m.id === op.messageId && m.publicKey === op.messageAuthor)
+    if (raw) persistMessage(this.roomCode, this._persistable(raw)).catch(() => {})
+    return true
+  }
+
+  /** Apply a signed pin or unpin received from a peer. */
+  receivePin(op) {
+    if (this._acceptPin(op)) this._emit('messages')
+  }
+
+  /**
+   * Pin (or unpin) a message for the whole room: signs the operation, applies it and returns it, ready to be sent.
+   * @returns {object} the signed operation
+   */
+  createPin(messageId, messageAuthor, pinned) {
+    const previous = this._pins.get(`${messageId}:${messageAuthor}`)
+    const at = Math.max(Date.now(), (previous?.at ?? 0) + 1)
+    const op = signOp('pin', this.roomCode, { messageId, messageAuthor, pinned, at }, this.identity)
+    this.receivePin(op)
     return op
   }
 
