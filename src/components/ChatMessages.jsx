@@ -1,6 +1,7 @@
 import { useEffect, useRef, useMemo, useState } from 'react'
 import b4a from 'b4a'
 import { renderMarkdown } from '../markdown.js'
+import Avatar from './Avatar.jsx'
 import '../styles/chat.css'
 
 /**
@@ -39,12 +40,19 @@ export default function ChatMessages({
     () => rootMessages.filter((m) => m.pinned).sort((a, b) => b.pinnedAt - a.pinnedAt),
     [rootMessages]
   )
-  const replyCounts = useMemo(() => {
-    const counts = new Map()
+  // For each message with replies: how many, when the latest came, and who replied (latest first)
+  const threads = useMemo(() => {
+    const byParent = new Map()
     for (const m of messages) {
-      if (m.parentId) counts.set(m.parentId, (counts.get(m.parentId) || 0) + 1)
+      if (!m.parentId) continue
+      const thread = byParent.get(m.parentId) ?? { count: 0, lastAt: 0, authors: new Map() }
+      thread.count++
+      thread.lastAt = Math.max(thread.lastAt, m.timestamp)
+      const seen = thread.authors.get(m.publicKey)
+      if (!seen || seen.at < m.timestamp) thread.authors.set(m.publicKey, { username: m.username, at: m.timestamp })
+      byParent.set(m.parentId, thread)
     }
-    return counts
+    return byParent
   }, [messages])
 
   // Scroll to bottom only when root messages (visible in main chat) change —
@@ -69,7 +77,7 @@ export default function ChatMessages({
         const displayName = isOwn ? identity.username : msg.username
         const msgReactions = reactions.get(msg.id)
         const myPubkey = b4a.toString(identity.publicKey, 'hex')
-        const replyCount = replyCounts.get(msg.id) || 0
+        const thread = threads.get(msg.id)
         return (
           <MessageRow
             key={msg.id}
@@ -82,7 +90,8 @@ export default function ChatMessages({
             onEdit={onEdit}
             onDelete={onDelete}
             onPin={onPin}
-            replyCount={replyCount}
+            thread={thread}
+            identity={identity}
             onOpenThread={onOpenThread}
           />
         )
@@ -172,6 +181,39 @@ function PinnedBar({ messages, identity, onPin }) {
         </ul>
       )}
     </div>
+  )
+}
+
+// ── ThreadSummary ─────────────────────────────────────────────────────────────
+
+/** Who replied, at most this many faces. */
+const THREAD_FACES = 3
+
+/** Under a message with replies: who replied, how many, and when the latest came. Opens the thread. */
+function ThreadSummary({ thread, onOpen, identity, myPubkey }) {
+  const label = `${thread.count} ${thread.count === 1 ? 'reply' : 'replies'}`
+  const faces = [...thread.authors.entries()].sort(([, a], [, b]) => b.at - a.at).slice(0, THREAD_FACES)
+  return (
+    <button
+      type="button"
+      className="thread-summary"
+      onClick={onOpen}
+      disabled={!onOpen}
+      aria-label={`${label}, last reply ${formatTime(thread.lastAt)}. Open thread`}
+    >
+      <span className="thread-summary__faces" aria-hidden="true">
+        {faces.map(([pubkey, { username }]) => (
+          <Avatar
+            key={pubkey}
+            pubkey={pubkey}
+            username={pubkey === myPubkey ? identity.username : username}
+            size="sm"
+          />
+        ))}
+      </span>
+      <span className="thread-summary__count">{label}</span>
+      <span className="thread-summary__last">Last reply {formatTime(thread.lastAt)}</span>
+    </button>
   )
 }
 
@@ -296,9 +338,19 @@ function MessageRow({
   onEdit,
   onDelete,
   onPin,
-  replyCount = 0,
+  thread,
+  identity,
   onOpenThread,
 }) {
+  const replyCount = thread?.count ?? 0
+  const threadSummary = thread ? (
+    <ThreadSummary
+      thread={thread}
+      identity={identity}
+      myPubkey={myPubkey}
+      onOpen={onOpenThread ? () => onOpenThread(msg) : undefined}
+    />
+  ) : null
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState('')
   const [lightbox, setLightbox] = useState(false)
@@ -348,6 +400,7 @@ function MessageRow({
         <div className="message-bubble message-bubble--deleted">
           <span className="message-deleted-label">Message deleted</span>
           <span className="message-time">{formatTime(msg.timestamp)}</span>
+          {threadSummary}
         </div>
       </div>
     )
@@ -427,6 +480,8 @@ function MessageRow({
             ))}
           </div>
         )}
+
+        {threadSummary}
 
         {/* Kebab menu — replaces separate edit/delete/reaction/thread buttons */}
         {!editing && (onReact || onOpenThread || onPin || (isOwn && (onEdit || onDelete))) && (

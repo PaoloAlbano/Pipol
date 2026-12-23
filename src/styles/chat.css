@@ -241,23 +241,26 @@
 /* Textarea row */
 .chat-input-row {
   display: flex;
+  /* The buttons stay on the last line while the text grows */
   align-items: flex-end;
-  gap: 6px;
-  padding: 6px 8px;
+  gap: 4px;
+  padding: 6px;
 }
 
 .chat-input-field {
   flex: 1;
-  /* ~1.5 rows initial height; grows up to 25 rows before showing scrollbar */
-  min-height: calc(1.4em * 1.5);
+  min-width: 0;
+  box-sizing: border-box;
+  /* One line is as tall as the buttons (32px), so the text sits on their middle; grows up to ~25 lines */
+  min-height: 32px;
   max-height: 502px;
-  padding: 6px 8px;
+  padding: 6px 4px;
   background: transparent;
   border: none;
   color: var(--text);
   outline: none;
   font-size: 14px;
-  line-height: 1.4;
+  line-height: 20px;
   overflow-y: auto;
   font-family: inherit;
   white-space: pre-wrap;
@@ -270,6 +273,25 @@
   content: attr(data-placeholder);
   color: var(--text-muted);
   pointer-events: none;
+  /* One line, also in the narrow thread panel */
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Attach and send: the same 32px round buttons on each side of the text */
+.chat-input-icon-btn {
+  flex-shrink: 0;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
 }
 
 /* WYSIWYG formatting preview inside the editor */
@@ -310,17 +332,8 @@
 }
 
 .chat-send-btn {
-  flex-shrink: 0;
-  width: 32px;
-  height: 32px;
-  border-radius: 50%;
   background: var(--primary);
-  border: none;
   color: #fff;
-  font-size: 16px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
   transition:
     opacity 0.15s,
     transform 0.1s;
@@ -510,6 +523,55 @@ mark.mention {
   flex-wrap: wrap;
   gap: 4px;
   margin-top: 4px;
+}
+
+/* ── Thread summary (under a message with replies) ──────────────────────────── */
+
+.thread-summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  margin-top: 2px;
+  padding: 4px 10px 4px 4px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--text-muted);
+  font-size: 12px;
+  cursor: pointer;
+  transition:
+    border-color 0.1s,
+    background 0.1s;
+}
+.thread-summary:hover:not(:disabled) {
+  border-color: var(--primary);
+  background: var(--surface-3);
+}
+.thread-summary:disabled {
+  cursor: default;
+}
+
+.thread-summary__faces {
+  display: inline-flex;
+}
+.thread-summary__faces > * + * {
+  margin-left: -4px;
+}
+.thread-summary__faces > * {
+  box-shadow: 0 0 0 2px var(--surface-2);
+}
+
+.thread-summary__count {
+  color: var(--primary);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.thread-summary__last {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 .reaction-pill {
@@ -892,16 +954,14 @@ mark.mention {
 
 .chat-attach-btn {
   background: none;
-  border: none;
-  font-size: 18px;
-  cursor: pointer;
-  padding: 0 6px;
-  opacity: 0.6;
-  transition: opacity 0.1s;
-  line-height: 1;
+  color: var(--text-muted);
+  transition:
+    color 0.1s,
+    background 0.1s;
 }
 .chat-attach-btn:hover {
-  opacity: 1;
+  color: var(--text);
+  background: var(--surface-3);
 }
 
 /* Pasted images staged before sending */

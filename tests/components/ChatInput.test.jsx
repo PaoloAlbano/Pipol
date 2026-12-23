@@ -659,3 +659,23 @@ describe('ChatInput — drafts', () => {
     expect(Object.keys(localStorage).filter((k) => k.startsWith('p2p-chat:draft:'))).toEqual([])
   })
 })
+
+describe('ChatInput — buttons', () => {
+  it('has attach on the left of the text and send on the right', () => {
+    render(<ChatInput onSend={vi.fn()} onSendFile={vi.fn()} />)
+    const row = screen.getByRole('textbox').parentElement
+    expect([...row.children].map((el) => el.getAttribute('aria-label'))).toEqual([
+      'Attach image',
+      'Message input',
+      'Send',
+    ])
+  })
+
+  it('opens the file picker from the attach button', async () => {
+    render(<ChatInput onSend={vi.fn()} onSendFile={vi.fn()} />)
+    const picker = document.querySelector('input[type="file"]')
+    const click = vi.spyOn(picker, 'click')
+    await userEvent.click(screen.getByRole('button', { name: 'Attach image' }))
+    expect(click).toHaveBeenCalledTimes(1)
+  })
+})

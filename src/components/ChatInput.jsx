@@ -438,6 +438,26 @@ export default function ChatInput({ onSend, onTyping, peers = [], onSendFile, dr
         )}
 
         <div className="chat-input-row">
+          {onSendFile && (
+            <button
+              type="button"
+              className="chat-input-icon-btn chat-attach-btn"
+              title="Attach image (max 5 MB)"
+              aria-label="Attach image"
+              onClick={() => fileInputRef.current?.click()}
+            >
+              <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+                <path
+                  d="M21 11.5 12.6 19.9a5.5 5.5 0 0 1-7.8-7.8l8.5-8.5a3.7 3.7 0 0 1 5.2 5.2l-8.5 8.5a1.8 1.8 0 0 1-2.6-2.6l7.8-7.8"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </svg>
+            </button>
+          )}
           <div
             ref={editorRef}
             className={`chat-input-field${hasContent ? '' : ' chat-input-field--empty'}`}
@@ -454,25 +474,23 @@ export default function ChatInput({ onSend, onTyping, peers = [], onSendFile, dr
             suppressContentEditableWarning
           />
           <button
-            className="chat-send-btn"
+            className="chat-input-icon-btn chat-send-btn"
             type="submit"
             disabled={!hasContent && pendingImages.length === 0}
             title="Send message"
             aria-label="Send"
           >
-            ↑
+            <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+              <path
+                d="M12 19V5M5 12l7-7 7 7"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2.4"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
           </button>
-          {onSendFile && (
-            <button
-              type="button"
-              className="chat-attach-btn"
-              title="Attach image (max 5 MB)"
-              aria-label="Attach image"
-              onClick={() => fileInputRef.current?.click()}
-            >
-              📎
-            </button>
-          )}
         </div>
       </div>
     </form>

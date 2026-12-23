@@ -415,6 +415,71 @@ describe('ChatMessages — thread reply button', () => {
   })
 })
 
+describe('ChatMessages — thread summary under a message', () => {
+  const at = (h, m) => new Date(2026, 0, 1, h, m).getTime()
+
+  it('shows nothing under a message without replies', () => {
+    render(<ChatMessages messages={[makeMsg({ id: 'r' })]} identity={identity} onOpenThread={vi.fn()} />)
+    expect(document.querySelector('.thread-summary')).toBeNull()
+  })
+
+  it('shows how many replies, the time of the latest, and who replied, latest first', () => {
+    const root = makeMsg({ id: 'r', timestamp: at(9, 0) })
+    const replies = [
+      makeMsg({ id: 'a1', parentId: 'r', username: 'anna', publicKey: 'aa', timestamp: at(9, 5) }),
+      makeMsg({ id: 'b1', parentId: 'r', username: 'bruno', publicKey: 'bb', timestamp: at(9, 10) }),
+      makeMsg({ id: 'a2', parentId: 'r', username: 'anna', publicKey: 'aa', timestamp: at(9, 20) }),
+      makeMsg({ id: 'm1', parentId: 'r', username: 'old-me', publicKey: MY_KEY_HEX, timestamp: at(9, 15) }),
+      makeMsg({ id: 'c1', parentId: 'r', username: 'carla', publicKey: 'cc', timestamp: at(9, 1) }),
+    ]
+    render(<ChatMessages messages={[root, ...replies]} identity={identity} onOpenThread={vi.fn()} />)
+
+    const summary = screen.getByRole('button', { name: /^5 replies, last reply .*open thread/i })
+    expect(summary.textContent).toContain('5 replies')
+    // An older day: the date comes before the time
+    expect(summary.textContent).toMatch(/Last reply 01\/01\/2026 /)
+    expect(summary.textContent).toContain(
+      new Date(at(9, 20)).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
+    )
+    // At most three faces, the latest repliers first, and our own with our current name
+    const faces = [...summary.querySelectorAll('.thread-summary__faces > *')].map((f) => f.getAttribute('aria-label'))
+    expect(faces).toEqual(['anna', 'swift-fox', 'bruno'])
+  })
+
+  it('says "1 reply" for one, and opens the thread when clicked', async () => {
+    const onOpenThread = vi.fn()
+    const root = makeMsg({ id: 'r' })
+    render(
+      <ChatMessages
+        messages={[root, makeMsg({ id: 'x', parentId: 'r' })]}
+        identity={identity}
+        onOpenThread={onOpenThread}
+      />
+    )
+    await userEvent.click(screen.getByRole('button', { name: /^1 reply,/ }))
+    expect(onOpenThread).toHaveBeenCalledWith(root)
+  })
+
+  it('is still there under a deleted message, so its replies can be reached', async () => {
+    const onOpenThread = vi.fn()
+    const root = makeMsg({ id: 'r', deleted: true })
+    render(
+      <ChatMessages
+        messages={[root, makeMsg({ id: 'x', parentId: 'r' })]}
+        identity={identity}
+        onOpenThread={onOpenThread}
+      />
+    )
+    await userEvent.click(screen.getByRole('button', { name: /^1 reply,/ }))
+    expect(onOpenThread).toHaveBeenCalledWith(root)
+  })
+
+  it('cannot be clicked where threads cannot be opened', () => {
+    render(<ChatMessages messages={[makeMsg({ id: 'r' }), makeMsg({ id: 'x', parentId: 'r' })]} identity={identity} />)
+    expect(screen.getByRole('button', { name: /^1 reply,/ })).toBeDisabled()
+  })
+})
+
 // ── ImageLightbox ─────────────────────────────────────────────────────────────
 
 describe('ChatMessages — image lightbox', () => {
