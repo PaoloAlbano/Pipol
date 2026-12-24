@@ -72,7 +72,7 @@ export default function ChatMessages({
   return (
     <div className="messages-list">
       {pinnedMessages.length > 0 && <PinnedBar messages={pinnedMessages} identity={identity} onPin={onPin} />}
-      {rootMessages.map((msg) => {
+      {rootMessages.map((msg, i) => {
         const isOwn = msg.publicKey === b4a.toString(identity.publicKey, 'hex')
         const displayName = isOwn ? identity.username : msg.username
         const msgReactions = reactions.get(msg.id)
@@ -93,6 +93,8 @@ export default function ChatMessages({
             thread={thread}
             identity={identity}
             onOpenThread={onOpenThread}
+            firstOfGroup={!sameGroup(rootMessages[i - 1], msg)}
+            lastOfGroup={!sameGroup(msg, rootMessages[i + 1])}
           />
         )
       })}
@@ -137,6 +139,14 @@ function messagePreview(msg) {
 
 /** Element id of a message in the list, to scroll to it. */
 const messageElementId = (msg) => `message-${msg.publicKey}-${msg.id}`
+
+/** Messages of one person closer than this (ms) are shown as one group: the name once, the time on the last. */
+const GROUP_WITHIN_MS = 5 * 60 * 1000
+
+/** True when `msg` continues the group of `prev` (same author, soon after). */
+function sameGroup(prev, msg) {
+  return Boolean(prev && msg) && prev.publicKey === msg.publicKey && msg.timestamp - prev.timestamp < GROUP_WITHIN_MS
+}
 
 // ── PinnedBar ─────────────────────────────────────────────────────────────────
 
@@ -341,7 +351,17 @@ function MessageRow({
   thread,
   identity,
   onOpenThread,
+  firstOfGroup = true,
+  lastOfGroup = true,
 }) {
+  const rowClass = [
+    'message-row',
+    isOwn ? 'message-row--own' : 'message-row--remote',
+    firstOfGroup ? '' : 'message-row--grouped',
+    msg.pinned ? 'message-row--pinned' : '',
+  ]
+    .filter(Boolean)
+    .join(' ')
   const replyCount = thread?.count ?? 0
   const threadSummary = thread ? (
     <ThreadSummary
@@ -396,7 +416,7 @@ function MessageRow({
 
   if (msg.deleted) {
     return (
-      <div className={`message-row ${isOwn ? 'message-row--own' : 'message-row--remote'}`}>
+      <div className={rowClass}>
         <div className="message-bubble message-bubble--deleted">
           <span className="message-deleted-label">Message deleted</span>
           <span className="message-time">{formatTime(msg.timestamp)}</span>
@@ -407,12 +427,9 @@ function MessageRow({
   }
 
   return (
-    <div
-      id={messageElementId(msg)}
-      className={`message-row ${isOwn ? 'message-row--own' : 'message-row--remote'}${msg.pinned ? ' message-row--pinned' : ''}`}
-    >
-      <div className="message-bubble">
-        {!isOwn && <span className="message-sender">{displayName}</span>}
+    <div id={messageElementId(msg)} className={rowClass}>
+      <div className="message-bubble" title={lastOfGroup ? undefined : formatTime(msg.timestamp)}>
+        {!isOwn && firstOfGroup && <span className="message-sender">{displayName}</span>}
 
         {editing ? (
           <div className="message-edit-wrap">
@@ -459,11 +476,13 @@ function MessageRow({
           </div>
         )}
 
-        <div className="message-meta">
-          <span className="message-time">{formatTime(msg.timestamp)}</span>
-          {msg.edited && <span className="message-edited-label">(edited)</span>}
-          {msg.pinned && <span className="message-pinned-label">📌 Pinned</span>}
-        </div>
+        {(lastOfGroup || msg.edited || msg.pinned) && (
+          <div className="message-meta">
+            {lastOfGroup && <span className="message-time">{formatTime(msg.timestamp)}</span>}
+            {msg.edited && <span className="message-edited-label">(edited)</span>}
+            {msg.pinned && <span className="message-pinned-label">📌 Pinned</span>}
+          </div>
+        )}
 
         {msgReactions && msgReactions.size > 0 && (
           <div className="message-reactions">
@@ -514,7 +533,8 @@ function formatTime(ts) {
 
   if (isToday) return timePart
 
-  const datePart = date.toLocaleDateString('it-IT', {
+  // In the language of the browser, as the time
+  const datePart = date.toLocaleDateString(undefined, {
     day: '2-digit',
     month: '2-digit',
     year: 'numeric',

@@ -23,9 +23,9 @@ describe('ChannelHeader — rendering', () => {
     expect(screen.getByText('general')).toBeInTheDocument()
   })
 
-  it('shows › prefix for public channels', () => {
+  it('shows # prefix for public channels', () => {
     setup()
-    expect(screen.getByText('›')).toBeInTheDocument()
+    expect(screen.getByText('#')).toBeInTheDocument()
   })
 
   it('shows 🔒 prefix for private channels', () => {

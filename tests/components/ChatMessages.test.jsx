@@ -625,3 +625,46 @@ describe('ChatMessages — pinned messages', () => {
     expect(screen.queryByRole('button', { name: 'Unpin' })).toBeNull()
   })
 })
+
+describe('ChatMessages — messages of one person in a row', () => {
+  const at = (m) => new Date(2026, 0, 1, 9, m).getTime()
+  const names = () => [...document.querySelectorAll('.message-sender')].map((n) => n.textContent)
+  const times = () => document.querySelectorAll('.message-time').length
+
+  it('names the person once and shows the time on the last of the group', () => {
+    const msgs = [
+      makeMsg({ id: '1', username: 'bob', publicKey: 'bb', timestamp: at(0) }),
+      makeMsg({ id: '2', username: 'bob', publicKey: 'bb', timestamp: at(1) }),
+      makeMsg({ id: '3', username: 'bob', publicKey: 'bb', timestamp: at(2) }),
+    ]
+    const { container } = render(<ChatMessages messages={msgs} identity={identity} />)
+    expect(names()).toEqual(['bob'])
+    expect(times()).toBe(1)
+    expect(container.querySelectorAll('.message-row--grouped')).toHaveLength(2)
+    // The time of the others is still there, on hover
+    expect(container.querySelectorAll('.message-bubble[title]')).toHaveLength(2)
+  })
+
+  it('starts a new group for another person, or after a pause', () => {
+    const msgs = [
+      makeMsg({ id: '1', username: 'bob', publicKey: 'bb', timestamp: at(0) }),
+      makeMsg({ id: '2', username: 'carla', publicKey: 'cc', timestamp: at(1) }),
+      makeMsg({ id: '3', username: 'carla', publicKey: 'cc', timestamp: at(7) }),
+    ]
+    render(<ChatMessages messages={msgs} identity={identity} />)
+    expect(names()).toEqual(['bob', 'carla', 'carla'])
+    expect(times()).toBe(3)
+  })
+
+  it('still says edited or pinned on a message in the middle of a group', () => {
+    const msgs = [
+      makeMsg({ id: '1', publicKey: 'bb', timestamp: at(0), edited: true }),
+      makeMsg({ id: '2', publicKey: 'bb', timestamp: at(1), pinned: true, pinnedAt: 1 }),
+      makeMsg({ id: '3', publicKey: 'bb', timestamp: at(2) }),
+    ]
+    render(<ChatMessages messages={msgs} identity={identity} />)
+    expect(screen.getByText('(edited)')).toBeInTheDocument()
+    expect(screen.getByText('📌 Pinned')).toBeInTheDocument()
+    expect(times()).toBe(1)
+  })
+})

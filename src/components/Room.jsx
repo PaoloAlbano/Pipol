@@ -1295,7 +1295,13 @@ export default function Room({
       // Clear our typing state when we send + notify peers immediately
       clearTimeout(typingThrottleRef.current)
       typingThrottleRef.current = null
-      swarmRef.current?.sendToAll({ type: 'TYPING', username: identity?.username ?? 'unknown', stopped: true })
+      // With the channel, as the other TYPING messages: in a workspace one without it is dropped as from another channel
+      swarmRef.current?.sendToAll({
+        type: 'TYPING',
+        username: identity?.username ?? 'unknown',
+        stopped: true,
+        channelName: isDM ? null : (channelName ?? roomCode),
+      })
       const msg = await (await getStore())?.addMessage(content)
       if (msg) {
         if (isDM) {

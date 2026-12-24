@@ -133,6 +133,16 @@ describe('ChannelSidebar — DM peer unread indicator', () => {
   })
 })
 
+describe('ChannelSidebar — channel names', () => {
+  it('prefixes a channel with #, and says in English what is new in it', () => {
+    renderSidebar({
+      channels: [makeChannel({ name: 'general', unread: 2, mentioned: 1 }), makeChannel({ name: 'random' })],
+    })
+    expect(screen.getByRole('button', { name: 'Channel general, unread messages, mentioned' })).toHaveTextContent('#')
+    expect(screen.getByRole('button', { name: 'Channel random' })).toBeInTheDocument()
+  })
+})
+
 // ── Channel @mention badge ────────────────────────────────────────────────────
 
 describe('ChannelSidebar — @mention badge', () => {

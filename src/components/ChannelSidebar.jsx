@@ -251,9 +251,9 @@ function ChannelItem({ channel, active, onSelect }) {
       tabIndex={0}
       onKeyDown={(e) => e.key === 'Enter' && onSelect()}
       aria-current={active ? 'page' : undefined}
-      aria-label={`Canale ${name}${unread > 0 ? ', messaggi non letti' : ''}${mentioned > 0 && !active ? ', menzionato' : ''}`}
+      aria-label={`Channel ${name}${unread > 0 ? ', unread messages' : ''}${mentioned > 0 && !active ? ', mentioned' : ''}`}
     >
-      <span className="sidebar__item-prefix">›</span>
+      <span className="sidebar__item-prefix">#</span>
       <span className="sidebar__item-name">{name}</span>
       {mentioned > 0 && !active && (
         <span className="sidebar__item-mention" aria-label={`${mentioned} mention${mentioned === 1 ? '' : 's'}`}>

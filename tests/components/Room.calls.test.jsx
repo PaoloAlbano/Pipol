@@ -796,6 +796,18 @@ describe('Room — chat messages', () => {
     expect(typing).toHaveLength(1)
   })
 
+  it('says it stopped typing when it sends, for the same channel (otherwise the others drop it)', async () => {
+    await setup({ channelName: 'general' })
+    const editor = screen.getByRole('textbox')
+    editor.focus()
+    await userEvent.type(editor, 'hi{Enter}')
+    await waitFor(() =>
+      expect(swarmMock.sendToAll).toHaveBeenCalledWith(
+        expect.objectContaining({ type: 'TYPING', stopped: true, channelName: 'general' })
+      )
+    )
+  })
+
   it('displays history and live messages from the store', async () => {
     await setup()
     await act(async () => stores[0].emitMessages([msg()]))
@@ -954,6 +966,10 @@ describe('Room — direct messages', () => {
       expect(swarmMock.sendToAll).toHaveBeenCalledWith({ type: 'DM', to: '0102', nonce: 'n', ciphertext: 'c' })
     )
     expect(swarmMock.sendToAll).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'MSG' }))
+    // In a DM the typing messages carry no channel
+    expect(swarmMock.sendToAll).toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'TYPING', stopped: true, channelName: null })
+    )
   })
 
   it('decrypts DMs addressed to us from the expected peer', async () => {

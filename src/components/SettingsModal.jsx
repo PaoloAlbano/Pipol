@@ -88,6 +88,15 @@ export default function SettingsModal({
   const [leaveConfirm, setLeaveConfirm] = useState(false)
   const [notifPerm, setNotifPerm] = useState(getNotificationPermission)
 
+  // Close on Escape, like the other windows
+  useEffect(() => {
+    function onKey(e) {
+      if (e.key === 'Escape') onClose()
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [onClose])
+
   useEffect(() => {
     if (identity.isGuest) return
     isBiometricUnlockAvailable().then(setBiometricAvailable)

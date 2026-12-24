@@ -25,6 +25,10 @@
 .message-row--own {
   justify-content: flex-end;
 }
+/* The next message of the same person, soon after: close to the previous one */
+.message-row--grouped {
+  margin-top: -6px;
+}
 .message-row--remote {
   justify-content: flex-start;
 }
@@ -404,6 +408,12 @@ mark.mention {
   border-radius: 3px;
   padding: 0 3px;
   font-style: normal;
+}
+/* Our own bubbles are the primary colour: there the mention is white on a lighter band */
+.message-row--own mark.mention {
+  background: rgba(255, 255, 255, 0.22);
+  color: #fff;
+  font-weight: 600;
 }
 
 /* ── @mention autocomplete dropdown ──────────────────────────────── */
