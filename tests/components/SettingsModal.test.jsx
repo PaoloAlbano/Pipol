@@ -250,6 +250,14 @@ describe('SettingsModal — cancel', () => {
     expect(onClose).toHaveBeenCalledOnce()
   })
 
+  it('closes with Escape, without saving', async () => {
+    const user = userEvent.setup()
+    const { onClose, onUsernameChange } = setup()
+    await user.keyboard('{Escape}')
+    expect(onClose).toHaveBeenCalledOnce()
+    expect(onUsernameChange).not.toHaveBeenCalled()
+  })
+
   it('does not call onUsernameChange when canceling', async () => {
     const user = userEvent.setup()
     const { onUsernameChange } = setup()

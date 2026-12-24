@@ -40,6 +40,8 @@ export const OP_FIELDS = {
   edit: ['originalId', 'newContent', 'editedAt'],
   delete: ['originalId'],
   reaction: ['messageId', 'emoji', 'removed', 'at'],
+  // A message is pinned for the whole room by anybody in it; `messageAuthor` because ids are unique per author only
+  pin: ['messageId', 'messageAuthor', 'pinned', 'at'],
 }
 
 /** @param {Uint8Array|string} key @returns {string} lowercase hex */
@@ -79,6 +81,8 @@ const OP_TYPES = {
   emoji: isString,
   removed: (v) => typeof v === 'boolean',
   at: isNumber,
+  messageAuthor: (v) => typeof v === 'string' && HEX_KEY.test(v),
+  pinned: (v) => typeof v === 'boolean',
 }
 
 function payload(kind, scope, publicKey, values) {
@@ -145,10 +149,10 @@ export function sameMessage(a, b) {
   return MESSAGE_FIELDS.every((field) => a[field] === b[field])
 }
 
-// ── Operations (edit, delete, reaction) ───────────────────────────────────────
+// ── Operations (edit, delete, reaction, pin) ───────────────────────────────────────
 
 /**
- * @param {'edit'|'delete'|'reaction'} kind
+ * @param {'edit'|'delete'|'reaction'|'pin'} kind
  * @param {string} scope
  * @param {object} fields    The fields listed in OP_FIELDS[kind]
  * @param {{ publicKey: Uint8Array|string, secretKey: Uint8Array }} identity

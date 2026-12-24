@@ -1,5 +1,6 @@
 import { useState, useRef, useEffect } from 'react'
 import '../styles/chat.css'
+import { getDraft, saveDraft, clearDraft } from '../p2p/drafts.js'
 
 // Maximum message length (prevents DoS and abuse)
 const MAX_MESSAGE_LENGTH = 10000
@@ -111,7 +112,19 @@ function getMentionQuery(editor) {
   return m ? m[1] : null
 }
 
-export default function ChatInput({ onSend, onTyping, peers = [], onSendFile }) {
+/** Puts plain text (a saved draft) in the editor, one line per line: no HTML, so nothing saved is ever run. */
+function setEditorText(el, text) {
+  el.replaceChildren()
+  text.split('\n').forEach((line, i) => {
+    if (i > 0) el.appendChild(document.createElement('br'))
+    if (line) el.appendChild(document.createTextNode(line))
+  })
+}
+
+/**
+ * @param {string} [draftKey]  Where what is typed and not sent is kept (the room code); none: not kept
+ */
+export default function ChatInput({ onSend, onTyping, peers = [], onSendFile, draftKey }) {
   const [hasContent, setHasContent] = useState(false)
   const [activeFormats, setActiveFormats] = useState(new Set())
   const [mentionQuery, setMentionQuery] = useState(null) // string | null
@@ -121,6 +134,15 @@ export default function ChatInput({ onSend, onTyping, peers = [], onSendFile }) 
   const editorRef = useRef(null)
   const dropdownRef = useRef(null)
   const fileInputRef = useRef(null)
+
+  // The draft of this room comes back when the input is shown again
+  useEffect(() => {
+    const el = editorRef.current
+    const draft = getDraft(draftKey)
+    if (!el || !draft) return
+    setEditorText(el, draft)
+    setHasContent(draft.trim() !== '')
+  }, [draftKey])
 
   const mentionMatches =
     mentionQuery !== null ? peers.filter((p) => p.username?.toLowerCase().startsWith(mentionQuery.toLowerCase())) : []
@@ -174,6 +196,7 @@ export default function ChatInput({ onSend, onTyping, peers = [], onSendFile }) 
   function handleInput() {
     const el = editorRef.current
     setHasContent(!!el && el.textContent.trim() !== '')
+    if (el && draftKey) saveDraft(draftKey, editorToMarkdown(el))
     updateActiveFormats()
     onTyping?.()
     const query = getMentionQuery(el)
@@ -266,6 +289,7 @@ export default function ChatInput({ onSend, onTyping, peers = [], onSendFile }) 
     pendingImages.forEach((img) => onSendFile?.(img.file))
     setPendingImages([])
     el.innerHTML = ''
+    clearDraft(draftKey)
     setHasContent(false)
     setActiveFormats(new Set())
   }
@@ -414,6 +438,26 @@ export default function ChatInput({ onSend, onTyping, peers = [], onSendFile }) 
         )}
 
         <div className="chat-input-row">
+          {onSendFile && (
+            <button
+              type="button"
+              className="chat-input-icon-btn chat-attach-btn"
+              title="Attach image (max 5 MB)"
+              aria-label="Attach image"
+              onClick={() => fileInputRef.current?.click()}
+            >
+              <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+                <path
+                  d="M21 11.5 12.6 19.9a5.5 5.5 0 0 1-7.8-7.8l8.5-8.5a3.7 3.7 0 0 1 5.2 5.2l-8.5 8.5a1.8 1.8 0 0 1-2.6-2.6l7.8-7.8"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </svg>
+            </button>
+          )}
           <div
             ref={editorRef}
             className={`chat-input-field${hasContent ? '' : ' chat-input-field--empty'}`}
@@ -430,25 +474,23 @@ export default function ChatInput({ onSend, onTyping, peers = [], onSendFile }) 
             suppressContentEditableWarning
           />
           <button
-            className="chat-send-btn"
+            className="chat-input-icon-btn chat-send-btn"
             type="submit"
             disabled={!hasContent && pendingImages.length === 0}
             title="Send message"
             aria-label="Send"
           >
-            ↑
+            <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+              <path
+                d="M12 19V5M5 12l7-7 7 7"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2.4"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
           </button>
-          {onSendFile && (
-            <button
-              type="button"
-              className="chat-attach-btn"
-              title="Attach image (max 5 MB)"
-              aria-label="Attach image"
-              onClick={() => fileInputRef.current?.click()}
-            >
-              📎
-            </button>
-          )}
         </div>
       </div>
     </form>

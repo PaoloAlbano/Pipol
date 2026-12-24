@@ -1,6 +1,28 @@
 import React, { useState } from 'react'
 import '../styles/channel-header.css'
 
+/** Outline icons, in the colour of the button (the same set as the message input). */
+const ICON_PATHS = {
+  edit: 'M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z',
+  search: 'M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14ZM21 21l-4.3-4.3',
+  video: 'M15 10l5-3v10l-5-3M4 6h11v12H4z',
+}
+
+function Icon({ name }) {
+  return (
+    <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true">
+      <path
+        d={ICON_PATHS[name]}
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  )
+}
+
 /**
  * ChannelHeader — 48px top bar for the active channel.
  *
@@ -45,7 +67,7 @@ export default function ChannelHeader({
     <div className="channel-header">
       {/* Prefix */}
       <span className="channel-header__prefix" aria-hidden="true">
-        {isPrivate ? '🔒' : '›'}
+        {isPrivate ? '🔒' : '#'}
       </span>
 
       {/* Channel name + topic */}
@@ -68,7 +90,7 @@ export default function ChannelHeader({
       </div>
 
       {/* Action buttons */}
-      <div className="channel-header__actions" role="toolbar" aria-label="Azioni canale">
+      <div className="channel-header__actions" role="toolbar" aria-label="Channel actions">
         {onSetTopic && !editing && (
           <button
             className="channel-header__btn"
@@ -76,13 +98,13 @@ export default function ChannelHeader({
             title={topic ? 'Edit description' : 'Add description'}
             aria-label={topic ? 'Edit channel description' : 'Add channel description'}
           >
-            ✏️
+            <Icon name="edit" />
           </button>
         )}
 
         {onSearch && (
           <button className="channel-header__btn" onClick={onSearch} title="Search in channel" aria-label="Search">
-            🔍
+            <Icon name="search" />
           </button>
         )}
 
@@ -94,7 +116,7 @@ export default function ChannelHeader({
             aria-label={callActive ? 'Video call in progress' : 'Start video call'}
             aria-pressed={callActive}
           >
-            📹
+            <Icon name="video" />
           </button>
         )}
       </div>

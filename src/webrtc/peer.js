@@ -245,6 +245,15 @@ export class WebRTCPeer extends EventTarget {
         this.close('failed') // closed from outside: we did not ask for it
       else if (this._everConnected) this._setStatus('reconnecting') // 'connecting' again after it had worked
     })
+    // WebKit sometimes never moves connectionState to 'connected' although media flows: ICE says so too, and the
+    // first connection counts as made (the tile would otherwise stay on "Connecting…", and the call be closed by the
+    // connect timeout)
+    this._pc.addEventListener('iceconnectionstatechange', () => {
+      const ice = this._pc?.iceConnectionState
+      if (this._everConnected || this._closed || (ice !== 'connected' && ice !== 'completed')) return
+      console.info(`[webrtc] ${this.peerId.slice(0, 12)}… ICE ${ice}`)
+      this._onConnected()
+    })
 
     this._watchNetwork()
     this._armConnectTimers()

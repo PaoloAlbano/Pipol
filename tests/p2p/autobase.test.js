@@ -396,6 +396,106 @@ describe('MessageStore — getSignedHistory', () => {
   })
 })
 
+// ── Pins ──────────────────────────────────────────────────────────────────────
+
+const pin = (by, message, pinned, at, scope = SCOPE) =>
+  signOp('pin', scope, { messageId: message.id, messageAuthor: message.publicKey, pinned, at }, by)
+
+describe('MessageStore — pins', () => {
+  it('lets anybody in the room pin a message of somebody else, and says who and when', async () => {
+    const store = await getMessageStore(alice)
+    const msg = makeMsg(bob, { id: 'p-1' })
+    store.receiveMessage(msg)
+    store.receivePin(pin(carol, msg, true, 5000))
+    expect(await shown(store, 'p-1')).toMatchObject({ pinned: true, pinnedAt: 5000, pinnedBy: carol.hex })
+  })
+
+  it('keeps the newest pin or unpin, whatever order they arrive in', async () => {
+    const store = await getMessageStore(alice)
+    const msg = makeMsg(bob, { id: 'p-2' })
+    store.receiveMessage(msg)
+    store.receivePin(pin(carol, msg, false, 6000))
+    store.receivePin(pin(bob, msg, true, 5000)) // older: ignored
+    expect((await shown(store, 'p-2')).pinned).toBeUndefined()
+    store.receivePin(pin(bob, msg, true, 7000))
+    expect((await shown(store, 'p-2')).pinned).toBe(true)
+  })
+
+  it('settles two pins made at the same moment the same way on every peer', async () => {
+    const msg = makeMsg(bob, { id: 'p-3' })
+    const [first, second] = [bob, carol].sort((a, b) => a.hex.localeCompare(b.hex))
+    const ops = [pin(first, msg, true, 5000), pin(second, msg, false, 5000)]
+    for (const order of [ops, [...ops].reverse()]) {
+      const store = await getMessageStore(alice)
+      store.receiveMessage(msg)
+      order.forEach((op) => store.receivePin(op))
+      expect((await shown(store, 'p-3')).pinned).toBeUndefined() // the larger signer key wins
+    }
+  })
+
+  it('ignores a forged pin, or one signed for another room', async () => {
+    const store = await getMessageStore(alice)
+    const msg = makeMsg(bob, { id: 'p-4' })
+    store.receiveMessage(msg)
+    store.receivePin({ ...pin(carol, msg, true, 5000), sig: 'a'.repeat(128) })
+    store.receivePin(pin(carol, msg, true, 5000, 'another-room'))
+    expect((await shown(store, 'p-4')).pinned).toBeUndefined()
+  })
+
+  it('applies a pin that arrives before the message', async () => {
+    const store = await getMessageStore(alice)
+    const msg = makeMsg(bob, { id: 'p-8' })
+    store.receivePin(pin(carol, msg, true, 5000))
+    store.receiveMessage(msg)
+    expect((await shown(store, 'p-8')).pinned).toBe(true)
+  })
+
+  it('ignores a forged pin attached to a copy of a message', async () => {
+    const store = await getMessageStore(alice)
+    const msg = makeMsg(bob, { id: 'p-9' })
+    store.receiveMessage({ ...msg, pin: { pinned: true, at: 5000, publicKey: carol.hex, sig: 'a'.repeat(128) } })
+    expect((await shown(store, 'p-9')).pinned).toBeUndefined()
+  })
+
+  it('does not show a deleted message as pinned', async () => {
+    const store = await getMessageStore(alice)
+    const msg = makeMsg(bob, { id: 'p-5' })
+    store.receiveMessage(msg)
+    store.receivePin(pin(carol, msg, true, 5000))
+    store.receiveDelete(del(bob, 'p-5'))
+    expect((await shown(store, 'p-5')).pinned).toBeUndefined()
+  })
+
+  it('pins one of our own messages with createPin, newer each time', async () => {
+    const store = await getMessageStore(bob)
+    const msg = makeMsg(alice, { id: 'p-6' })
+    store.receiveMessage(msg)
+    const on = store.createPin('p-6', alice.hex, true)
+    const off = store.createPin('p-6', alice.hex, false)
+    expect(off.at).toBeGreaterThan(on.at)
+    expect(off.publicKey).toBe(bob.hex)
+    expect((await shown(store, 'p-6')).pinned).toBeUndefined()
+  })
+
+  it('hands the pin out with the history, and keeps it after a restart', async () => {
+    const store = await getMessageStore(alice)
+    mocks.store = { get: () => ({ ready: () => Promise.resolve(), on() {}, key: new Uint8Array(32), length: 0 }) }
+    await store.init()
+    const msg = makeMsg(bob, { id: 'p-7' })
+    store.receiveMessage(msg)
+    store.receivePin(pin(carol, msg, true, 5000))
+
+    const fresh = await getMessageStore(bob)
+    ;(await store.getSignedHistory()).forEach((m) => fresh.receiveMessage(m))
+    expect((await shown(fresh, 'p-7')).pinned).toBe(true)
+
+    await new Promise((r) => setTimeout(r, 50)) // let the IndexedDB writes finish
+    const reopened = await getMessageStore(alice)
+    await reopened.init()
+    expect((await shown(reopened, 'p-7')).pinnedBy).toBe(carol.hex)
+  })
+})
+
 // ── Hypercore blocks and persisted messages ───────────────────────────────────
 
 describe('MessageStore — Hypercore cores and local storage', () => {

@@ -245,7 +245,7 @@ export default function CreateWorkspaceModal({ workspace: existingWorkspace, cre
               <div className="cwm__channels">
                 {channels.map((ch) => (
                   <div key={ch} className="cwm__channel-row">
-                    <span className="cwm__channel-prefix">›</span>
+                    <span className="cwm__channel-prefix">#</span>
                     <input className="cwm__channel-input" value={ch} readOnly aria-label={`Channel ${ch}`} />
                     <button
                       type="button"
@@ -259,7 +259,7 @@ export default function CreateWorkspaceModal({ workspace: existingWorkspace, cre
                   </div>
                 ))}
                 <div className="cwm__channel-row">
-                  <span className="cwm__channel-prefix">›</span>
+                  <span className="cwm__channel-prefix">#</span>
                   <input
                     className="cwm__channel-input"
                     placeholder="new-channel"

@@ -54,6 +54,15 @@ vi.mock('../../src/p2p/autobase.js', () => ({
         sig: 'edit-sig',
       })),
       createDelete: vi.fn((originalId) => ({ originalId, publicKey: 'aabb', sig: 'del-sig' })),
+      receivePin: vi.fn(),
+      createPin: vi.fn((messageId, messageAuthor, pinned) => ({
+        messageId,
+        messageAuthor,
+        pinned,
+        at: 7,
+        publicKey: 'aabb',
+        sig: 'pin-sig',
+      })),
       close: vi.fn().mockResolvedValue(undefined),
     }
     stores.push(store)
@@ -787,6 +796,18 @@ describe('Room — chat messages', () => {
     expect(typing).toHaveLength(1)
   })
 
+  it('says it stopped typing when it sends, for the same channel (otherwise the others drop it)', async () => {
+    await setup({ channelName: 'general' })
+    const editor = screen.getByRole('textbox')
+    editor.focus()
+    await userEvent.type(editor, 'hi{Enter}')
+    await waitFor(() =>
+      expect(swarmMock.sendToAll).toHaveBeenCalledWith(
+        expect.objectContaining({ type: 'TYPING', stopped: true, channelName: 'general' })
+      )
+    )
+  })
+
   it('displays history and live messages from the store', async () => {
     await setup()
     await act(async () => stores[0].emitMessages([msg()]))
@@ -805,6 +826,8 @@ describe('Room — chat messages', () => {
     await setup({ channelName: 'general' })
     await fire('chat-message', { channelName: 'random', message: msg() })
     expect(stores[0].receiveMessage).not.toHaveBeenCalled()
+    await fire('msg-pin', { messageId: 'a', pinned: true, channelName: 'random' })
+    expect(stores[0].receivePin).not.toHaveBeenCalled()
   })
 
   it('answers history requests with newer messages only', async () => {
@@ -835,6 +858,9 @@ describe('Room — chat messages', () => {
     await fire('msg-delete', { ...del, channelName: null })
     expect(stores[0].receiveEdit).toHaveBeenCalledWith(expect.objectContaining(edit))
     expect(stores[0].receiveDelete).toHaveBeenCalledWith(expect.objectContaining(del))
+    const pin = { messageId: 'a', messageAuthor: 'ffff', pinned: true, at: 5, publicKey: 'eeee', sig: 's3' }
+    await fire('msg-pin', { ...pin, channelName: null })
+    expect(stores[0].receivePin).toHaveBeenCalledWith(expect.objectContaining(pin))
   })
 
   const reaction = (over = {}, signer = peerKeys) =>
@@ -940,6 +966,10 @@ describe('Room — direct messages', () => {
       expect(swarmMock.sendToAll).toHaveBeenCalledWith({ type: 'DM', to: '0102', nonce: 'n', ciphertext: 'c' })
     )
     expect(swarmMock.sendToAll).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'MSG' }))
+    // In a DM the typing messages carry no channel
+    expect(swarmMock.sendToAll).toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'TYPING', stopped: true, channelName: null })
+    )
   })
 
   it('decrypts DMs addressed to us from the expected peer', async () => {
@@ -1013,6 +1043,8 @@ describe('Room — direct messages', () => {
       }
       await dm({ op: 'edit', originalId: 'a', newContent: 'x', editedAt: 1, publicKey: '0102', sig: 's' })
       await dm({ op: 'delete', originalId: 'a', publicKey: '0102', sig: 's' })
+      await dm({ op: 'pin', messageId: 'a', messageAuthor: '0102', pinned: true, at: 1, publicKey: '0102', sig: 's' })
+      expect(stores[0].receivePin).toHaveBeenCalledWith(expect.objectContaining({ messageId: 'a', pinned: true }))
       expect(stores[0].receiveEdit).toHaveBeenCalledWith(expect.objectContaining({ originalId: 'a', newContent: 'x' }))
       expect(stores[0].receiveDelete).toHaveBeenCalledWith(expect.objectContaining({ originalId: 'a' }))
 
@@ -1036,12 +1068,14 @@ describe('Room — direct messages', () => {
         channelName: null,
       })
       await fire('msg-delete', { originalId: 'a', publicKey: 'ffff', sig: 's', channelName: null })
+      await fire('msg-pin', { messageId: 'a', messageAuthor: 'ffff', pinned: true, at: 1, channelName: null })
       await fire('reaction', {
         ...signOp('reaction', 'room-1', { messageId: 'a', emoji: '👍', removed: false, at: 1 }, peerKeys),
         channelName: null,
       })
       expect(stores[0].receiveEdit).not.toHaveBeenCalled()
       expect(stores[0].receiveDelete).not.toHaveBeenCalled()
+      expect(stores[0].receivePin).not.toHaveBeenCalled()
       expect(screen.queryByText(/👍/)).toBeNull()
     })
   })
@@ -1544,6 +1578,20 @@ describe('Room — own message actions', () => {
         sig: 'edit-sig',
       })
     )
+  })
+
+  it('pins a message for the whole room with a signed operation, and unpins it', async () => {
+    await setupWithOwnMessage()
+    await userEvent.click(screen.getByRole('menuitem', { name: /^📌 pin$/i }))
+    expect(stores[0].createPin).toHaveBeenCalledWith('own1', MY_HEX, true)
+    expect(swarmMock.sendToAll).toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'MSG_PIN', messageId: 'own1', pinned: true, sig: 'pin-sig' })
+    )
+
+    await act(async () => stores[0].emitMessages([{ ...own, pinned: true, pinnedAt: 7 }]))
+    await userEvent.click(screen.getByRole('button', { name: /message actions/i }))
+    await userEvent.click(screen.getByRole('menuitem', { name: /unpin/i }))
+    expect(stores[0].createPin).toHaveBeenLastCalledWith('own1', MY_HEX, false)
   })
 
   it('sends a thread reply with the parent id', async () => {

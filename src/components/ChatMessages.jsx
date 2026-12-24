@@ -1,6 +1,7 @@
 import { useEffect, useRef, useMemo, useState } from 'react'
 import b4a from 'b4a'
 import { renderMarkdown } from '../markdown.js'
+import Avatar from './Avatar.jsx'
 import '../styles/chat.css'
 
 /**
@@ -16,6 +17,7 @@ import '../styles/chat.css'
  * @param {function} [onReact]       (messageId, emoji) => void
  * @param {function} [onEdit]        (messageId, newContent) => void
  * @param {function} [onDelete]      (messageId) => void
+ * @param {function} [onPin]         (message, pinned) => void — pin or unpin a message for the whole room
  * @param {function} [onOpenThread]  (message) => void — open thread panel for a message
  */
 export default function ChatMessages({
@@ -26,6 +28,7 @@ export default function ChatMessages({
   onReact,
   onEdit,
   onDelete,
+  onPin,
   onOpenThread,
 }) {
   const bottomRef = useRef(null)
@@ -33,12 +36,23 @@ export default function ChatMessages({
   // Only root messages (no parentId) appear in the main list.
   // Reply counts are derived from messages that have a parentId.
   const rootMessages = useMemo(() => messages.filter((m) => !m.parentId), [messages])
-  const replyCounts = useMemo(() => {
-    const counts = new Map()
+  const pinnedMessages = useMemo(
+    () => rootMessages.filter((m) => m.pinned).sort((a, b) => b.pinnedAt - a.pinnedAt),
+    [rootMessages]
+  )
+  // For each message with replies: how many, when the latest came, and who replied (latest first)
+  const threads = useMemo(() => {
+    const byParent = new Map()
     for (const m of messages) {
-      if (m.parentId) counts.set(m.parentId, (counts.get(m.parentId) || 0) + 1)
+      if (!m.parentId) continue
+      const thread = byParent.get(m.parentId) ?? { count: 0, lastAt: 0, authors: new Map() }
+      thread.count++
+      thread.lastAt = Math.max(thread.lastAt, m.timestamp)
+      const seen = thread.authors.get(m.publicKey)
+      if (!seen || seen.at < m.timestamp) thread.authors.set(m.publicKey, { username: m.username, at: m.timestamp })
+      byParent.set(m.parentId, thread)
     }
-    return counts
+    return byParent
   }, [messages])
 
   // Scroll to bottom only when root messages (visible in main chat) change —
@@ -57,12 +71,13 @@ export default function ChatMessages({
 
   return (
     <div className="messages-list">
-      {rootMessages.map((msg) => {
+      {pinnedMessages.length > 0 && <PinnedBar messages={pinnedMessages} identity={identity} onPin={onPin} />}
+      {rootMessages.map((msg, i) => {
         const isOwn = msg.publicKey === b4a.toString(identity.publicKey, 'hex')
         const displayName = isOwn ? identity.username : msg.username
         const msgReactions = reactions.get(msg.id)
         const myPubkey = b4a.toString(identity.publicKey, 'hex')
-        const replyCount = replyCounts.get(msg.id) || 0
+        const thread = threads.get(msg.id)
         return (
           <MessageRow
             key={msg.id}
@@ -74,8 +89,12 @@ export default function ChatMessages({
             onReact={onReact}
             onEdit={onEdit}
             onDelete={onDelete}
-            replyCount={replyCount}
+            onPin={onPin}
+            thread={thread}
+            identity={identity}
             onOpenThread={onOpenThread}
+            firstOfGroup={!sameGroup(rootMessages[i - 1], msg)}
+            lastOfGroup={!sameGroup(msg, rootMessages[i + 1])}
           />
         )
       })}
@@ -108,11 +127,111 @@ function MessageContent({ content }) {
   return <span className="message-content" dangerouslySetInnerHTML={{ __html: html }} />
 }
 
+/** A short plain-text line for a message (in the pinned list). */
+function messagePreview(msg) {
+  if (msg.type === 'image') return `🖼️ ${msg.fileName ?? 'Image'}`
+  const text = msg.content
+    .replace(/[*_~`#>]+/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+  return text.length > 80 ? `${text.slice(0, 80)}…` : text
+}
+
+/** Element id of a message in the list, to scroll to it. */
+const messageElementId = (msg) => `message-${msg.publicKey}-${msg.id}`
+
+/** Messages of one person closer than this (ms) are shown as one group: the name once, the time on the last. */
+const GROUP_WITHIN_MS = 5 * 60 * 1000
+
+/** True when `msg` continues the group of `prev` (same author, soon after). */
+function sameGroup(prev, msg) {
+  return Boolean(prev && msg) && prev.publicKey === msg.publicKey && msg.timestamp - prev.timestamp < GROUP_WITHIN_MS
+}
+
+// ── PinnedBar ─────────────────────────────────────────────────────────────────
+
+function PinnedBar({ messages, identity, onPin }) {
+  const [open, setOpen] = useState(false)
+  const myPubkey = b4a.toString(identity.publicKey, 'hex')
+  return (
+    <div className="pinned-bar">
+      <button className="pinned-bar__toggle" onClick={() => setOpen((v) => !v)} aria-expanded={open}>
+        📌 {messages.length} pinned
+      </button>
+      {open && (
+        <ul className="pinned-bar__list">
+          {messages.map((msg) => (
+            <li key={messageElementId(msg)} className="pinned-bar__item">
+              <button
+                className="pinned-bar__jump"
+                onClick={() => {
+                  document
+                    .getElementById(messageElementId(msg))
+                    ?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+                  setOpen(false)
+                }}
+              >
+                <span className="pinned-bar__sender">
+                  {msg.publicKey === myPubkey ? identity.username : msg.username}
+                </span>
+                <span className="pinned-bar__text">{messagePreview(msg)}</span>
+              </button>
+              {onPin && (
+                <button
+                  className="pinned-bar__unpin"
+                  onClick={() => onPin(msg, false)}
+                  aria-label="Unpin"
+                  title="Unpin"
+                >
+                  ✕
+                </button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  )
+}
+
+// ── ThreadSummary ─────────────────────────────────────────────────────────────
+
+/** Who replied, at most this many faces. */
+const THREAD_FACES = 3
+
+/** Under a message with replies: who replied, how many, and when the latest came. Opens the thread. */
+function ThreadSummary({ thread, onOpen, identity, myPubkey }) {
+  const label = `${thread.count} ${thread.count === 1 ? 'reply' : 'replies'}`
+  const faces = [...thread.authors.entries()].sort(([, a], [, b]) => b.at - a.at).slice(0, THREAD_FACES)
+  return (
+    <button
+      type="button"
+      className="thread-summary"
+      onClick={onOpen}
+      disabled={!onOpen}
+      aria-label={`${label}, last reply ${formatTime(thread.lastAt)}. Open thread`}
+    >
+      <span className="thread-summary__faces" aria-hidden="true">
+        {faces.map(([pubkey, { username }]) => (
+          <Avatar
+            key={pubkey}
+            pubkey={pubkey}
+            username={pubkey === myPubkey ? identity.username : username}
+            size="sm"
+          />
+        ))}
+      </span>
+      <span className="thread-summary__count">{label}</span>
+      <span className="thread-summary__last">Last reply {formatTime(thread.lastAt)}</span>
+    </button>
+  )
+}
+
 // ── MessageMenu (kebab) ───────────────────────────────────────────────────────
 
 const QUICK_EMOJIS = ['👍', '❤️', '😂', '😮', '😢', '🙏', '🔥', '👀']
 
-function MessageMenu({ messageId, replyCount, onReact, onOpenThread, onEdit, onDelete }) {
+function MessageMenu({ messageId, replyCount, onReact, onOpenThread, onEdit, onDelete, pinned, onTogglePin }) {
   const [open, setOpen] = useState(false)
   const ref = useRef(null)
 
@@ -175,6 +294,18 @@ function MessageMenu({ messageId, replyCount, onReact, onOpenThread, onEdit, onD
               💬 {replyCount > 0 ? `${replyCount} ${replyCount === 1 ? 'reply' : 'replies'}` : 'Reply in thread'}
             </button>
           )}
+          {onTogglePin && (
+            <button
+              className="message-menu__item"
+              onClick={() => {
+                onTogglePin()
+                setOpen(false)
+              }}
+              role="menuitem"
+            >
+              📌 {pinned ? 'Unpin' : 'Pin'}
+            </button>
+          )}
           {onEdit && (
             <button
               className="message-menu__item"
@@ -216,9 +347,30 @@ function MessageRow({
   onReact,
   onEdit,
   onDelete,
-  replyCount = 0,
+  onPin,
+  thread,
+  identity,
   onOpenThread,
+  firstOfGroup = true,
+  lastOfGroup = true,
 }) {
+  const rowClass = [
+    'message-row',
+    isOwn ? 'message-row--own' : 'message-row--remote',
+    firstOfGroup ? '' : 'message-row--grouped',
+    msg.pinned ? 'message-row--pinned' : '',
+  ]
+    .filter(Boolean)
+    .join(' ')
+  const replyCount = thread?.count ?? 0
+  const threadSummary = thread ? (
+    <ThreadSummary
+      thread={thread}
+      identity={identity}
+      myPubkey={myPubkey}
+      onOpen={onOpenThread ? () => onOpenThread(msg) : undefined}
+    />
+  ) : null
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState('')
   const [lightbox, setLightbox] = useState(false)
@@ -264,19 +416,20 @@ function MessageRow({
 
   if (msg.deleted) {
     return (
-      <div className={`message-row ${isOwn ? 'message-row--own' : 'message-row--remote'}`}>
+      <div className={rowClass}>
         <div className="message-bubble message-bubble--deleted">
           <span className="message-deleted-label">Message deleted</span>
           <span className="message-time">{formatTime(msg.timestamp)}</span>
+          {threadSummary}
         </div>
       </div>
     )
   }
 
   return (
-    <div className={`message-row ${isOwn ? 'message-row--own' : 'message-row--remote'}`}>
-      <div className="message-bubble">
-        {!isOwn && <span className="message-sender">{displayName}</span>}
+    <div id={messageElementId(msg)} className={rowClass}>
+      <div className="message-bubble" title={lastOfGroup ? undefined : formatTime(msg.timestamp)}>
+        {!isOwn && firstOfGroup && <span className="message-sender">{displayName}</span>}
 
         {editing ? (
           <div className="message-edit-wrap">
@@ -323,10 +476,13 @@ function MessageRow({
           </div>
         )}
 
-        <div className="message-meta">
-          <span className="message-time">{formatTime(msg.timestamp)}</span>
-          {msg.edited && <span className="message-edited-label">(edited)</span>}
-        </div>
+        {(lastOfGroup || msg.edited || msg.pinned) && (
+          <div className="message-meta">
+            {lastOfGroup && <span className="message-time">{formatTime(msg.timestamp)}</span>}
+            {msg.edited && <span className="message-edited-label">(edited)</span>}
+            {msg.pinned && <span className="message-pinned-label">📌 Pinned</span>}
+          </div>
+        )}
 
         {msgReactions && msgReactions.size > 0 && (
           <div className="message-reactions">
@@ -344,8 +500,10 @@ function MessageRow({
           </div>
         )}
 
+        {threadSummary}
+
         {/* Kebab menu — replaces separate edit/delete/reaction/thread buttons */}
-        {!editing && (onReact || onOpenThread || (isOwn && (onEdit || onDelete))) && (
+        {!editing && (onReact || onOpenThread || onPin || (isOwn && (onEdit || onDelete))) && (
           <MessageMenu
             messageId={msg.id}
             replyCount={replyCount}
@@ -353,6 +511,8 @@ function MessageRow({
             onOpenThread={onOpenThread && !msg.deleted ? () => onOpenThread(msg) : undefined}
             onEdit={isOwn && onEdit && !msg.deleted ? startEdit : undefined}
             onDelete={isOwn && onDelete && !msg.deleted ? () => onDelete(msg.id) : undefined}
+            pinned={Boolean(msg.pinned)}
+            onTogglePin={onPin ? () => onPin(msg, !msg.pinned) : undefined}
           />
         )}
       </div>
@@ -373,7 +533,8 @@ function formatTime(ts) {
 
   if (isToday) return timePart
 
-  const datePart = date.toLocaleDateString('it-IT', {
+  // In the language of the browser, as the time
+  const datePart = date.toLocaleDateString(undefined, {
     day: '2-digit',
     month: '2-digit',
     year: 'numeric',
